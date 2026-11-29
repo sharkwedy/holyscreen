@@ -69,6 +69,7 @@
 
 #include <QObject>
 #include <QFileSystemWatcher>
+#include <QJsonObject>
 #include <QHash>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -434,6 +435,8 @@ public:
     [[nodiscard]] QString currentPresentationType() const;
     [[nodiscard]] QVariantList events() const;
     [[nodiscard]] QString currentEventId() const;
+    [[nodiscard]] QJsonObject exportEventSyncBundle(const QString &eventId) const;
+    [[nodiscard]] QJsonObject importEventSyncBundle(const QJsonObject &bundle);
     [[nodiscard]] QVariantList eventItems() const;
     [[nodiscard]] qint64 eventDurationMs() const;
     [[nodiscard]] QVariantList history() const;

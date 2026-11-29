@@ -117,6 +117,14 @@ Events organize a service order. Selecting an event does not present an item;
 executing an event item does. History records accepted operational actions for
 recovery and review.
 
+To send a service to another computer, enable **Settings → Remote** on the
+destination, connect both computers to the same local network, and choose
+**Sync** on the event. Enter the destination address and remote password. A
+service with the same ID is replaced. Songs and text presentations are sent;
+media must already exist in the destination library and is matched by file name
+and size. Bible references are kept without copying translation text. Sync
+requires the local network, while each computer remains usable offline.
+
 The Live communication panel controls the audience message, central alert,
 lower third, countdown and stopwatch. Stage communication appears only on
 outputs assigned to Stage. Clear temporary overlays when their purpose is

@@ -41,6 +41,7 @@ translation imported from [`damarals/biblias`](https://github.com/damarals/bibli
   operating-system-backed secret storage when available;
 - offline automations with guarded triggers, declarative conditions, bounded
   actions, dry-run, history and an authorized executable allowlist;
+- authenticated local-network transfer of service playlists and songs;
 - guided setup, secret-free operator profiles, editable keyboard shortcuts,
   pt-BR/en-US UI and remote, and 100%, 150% and 200% interface scaling;
 - a shared command/event architecture used by the desktop UI and remote.

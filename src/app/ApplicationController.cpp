@@ -44,6 +44,7 @@
 #include <QDateTime>
 #include <QDirIterator>
 #include <QSet>
+#include <QStringList>
 #include <QRandomGenerator>
 #include <QPointer>
 #include <QJsonArray>
@@ -385,6 +386,9 @@ ApplicationController::ApplicationController(QObject *parent)
         }
     });
     m_remoteServer.setStateProvider([this] { return remoteState(); });
+    m_remoteServer.setEventSyncHandlers(
+        [this](const QString &eventId) { return exportEventSyncBundle(eventId); },
+        [this](const QJsonObject &bundle) { return importEventSyncBundle(bundle); });
     m_remoteServer.setCommandDispatcher([this](const Command &command) {
         return m_commandBus.dispatch(command);
     });
@@ -927,6 +931,290 @@ QString ApplicationController::currentPresentationType() const
 }
 QVariantList ApplicationController::events() const{return m_events;}
 QString ApplicationController::currentEventId() const{return m_currentEventId;}
+QJsonObject ApplicationController::exportEventSyncBundle(const QString &eventId) const
+{
+    if (!m_eventRepository || !m_presentationRepository) return {};
+    const auto event = m_eventRepository->event(eventId);
+    if (event.id.isEmpty()) return {};
+
+    QJsonArray encodedItems;
+    QJsonArray encodedPresentations;
+    QJsonArray encodedMedia;
+    QSet<QString> exportedPresentationIds;
+    QSet<QString> exportedMediaIds;
+    const auto items = m_eventRepository->items(event.id);
+    for (const auto &item : items) {
+        QString type;
+        switch (item.type) {
+        case PlaylistItemType::Song: type = QStringLiteral("song"); break;
+        case PlaylistItemType::Text: type = QStringLiteral("text"); break;
+        case PlaylistItemType::Image: type = QStringLiteral("image"); break;
+        case PlaylistItemType::Video: type = QStringLiteral("video"); break;
+        case PlaylistItemType::Audio: type = QStringLiteral("audio"); break;
+        }
+        encodedItems.append(QJsonObject{
+            {QStringLiteral("id"), item.id},
+            {QStringLiteral("type"), type},
+            {QStringLiteral("referenceId"), item.referenceId},
+            {QStringLiteral("title"), item.title},
+            {QStringLiteral("durationMs"), item.durationMs},
+        });
+
+        if (item.type == PlaylistItemType::Song || item.type == PlaylistItemType::Text) {
+            if (exportedPresentationIds.contains(item.referenceId)) continue;
+            const auto presentation = m_presentationRepository->presentation(item.referenceId);
+            if (presentation.id.isEmpty()) continue;
+            exportedPresentationIds.insert(presentation.id);
+            const auto presentationType = presentation.type == PresentationType::Song
+                ? QStringLiteral("song") : presentation.type == PresentationType::Bible
+                ? QStringLiteral("bible") : QStringLiteral("text");
+            QJsonObject encodedPresentation{
+                {QStringLiteral("id"), presentation.id},
+                {QStringLiteral("type"), presentationType},
+                {QStringLiteral("title"), presentation.title},
+                {QStringLiteral("author"), presentation.author},
+                {QStringLiteral("defaultTheme"), presentation.defaultTheme},
+            };
+            // Bible text may be copyrighted. Sync only its reference metadata.
+            if (presentation.type != PresentationType::Bible) {
+                QJsonArray slides;
+                for (const auto &slide : presentation.slides) {
+                    slides.append(QJsonObject{
+                        {QStringLiteral("id"), slide.id},
+                        {QStringLiteral("label"), slide.label},
+                        {QStringLiteral("text"), slide.text},
+                        {QStringLiteral("themeOverride"), slide.themeOverride},
+                    });
+                }
+                QJsonArray sequence;
+                for (const auto &slideId : presentation.sequence) sequence.append(slideId);
+                encodedPresentation.insert(QStringLiteral("slides"), slides);
+                encodedPresentation.insert(QStringLiteral("sequence"), sequence);
+            }
+            encodedPresentations.append(encodedPresentation);
+        } else if (m_mediaRepository && !exportedMediaIds.contains(item.referenceId)) {
+            const auto media = m_mediaRepository->item(item.referenceId);
+            if (media.id.isEmpty()) continue;
+            exportedMediaIds.insert(media.id);
+            const QFileInfo file(media.path);
+            encodedMedia.append(QJsonObject{
+                {QStringLiteral("id"), media.id},
+                {QStringLiteral("type"), media.type == MediaType::Audio
+                     ? QStringLiteral("audio") : media.type == MediaType::Video
+                     ? QStringLiteral("video") : QStringLiteral("image")},
+                {QStringLiteral("fileName"), file.fileName()},
+                {QStringLiteral("fileSize"), file.exists() ? file.size() : -1},
+            });
+        }
+    }
+    return QJsonObject{
+        {QStringLiteral("schemaVersion"), 1},
+        {QStringLiteral("event"), QJsonObject{
+             {QStringLiteral("id"), event.id},
+             {QStringLiteral("title"), event.title},
+             {QStringLiteral("scheduledAt"), event.scheduledAt},
+             {QStringLiteral("items"), encodedItems},
+         }},
+        {QStringLiteral("presentations"), encodedPresentations},
+        {QStringLiteral("media"), encodedMedia},
+    };
+}
+
+QJsonObject ApplicationController::importEventSyncBundle(const QJsonObject &bundle)
+{
+    const auto fail = [](const QString &message) {
+        return QJsonObject{{QStringLiteral("accepted"), false},
+                           {QStringLiteral("message"), message}};
+    };
+    if (bundle.value(QStringLiteral("schemaVersion")).toInt(-1) != 1
+        || !bundle.value(QStringLiteral("event")).isObject()
+        || !bundle.value(QStringLiteral("presentations")).isArray()
+        || !bundle.value(QStringLiteral("media")).isArray()
+        || !m_eventRepository || !m_presentationRepository || !m_mediaRepository) {
+        return fail(tr("Pacote de sincronização inválido ou incompatível."));
+    }
+    const auto eventObject = bundle.value(QStringLiteral("event")).toObject();
+    Event event{
+        .id = eventObject.value(QStringLiteral("id")).toString(),
+        .title = eventObject.value(QStringLiteral("title")).toString(),
+        .scheduledAt = eventObject.value(QStringLiteral("scheduledAt")).toString(),
+    };
+    const auto encodedItems = eventObject.value(QStringLiteral("items")).toArray();
+    const auto encodedPresentations = bundle.value(QStringLiteral("presentations")).toArray();
+    const auto encodedMedia = bundle.value(QStringLiteral("media")).toArray();
+    if (event.id.isEmpty() || event.id.size() > 128 || event.title.trimmed().isEmpty()
+        || event.title.size() > 500 || event.scheduledAt.size() > 128
+        || !eventObject.value(QStringLiteral("items")).isArray()
+        || encodedItems.size() > 500 || encodedPresentations.size() > 500
+        || encodedMedia.size() > 500) {
+        return fail(tr("O culto ou a playlist excede os limites permitidos."));
+    }
+
+    QVector<Presentation> presentations;
+    QSet<QString> importedPresentationIds;
+    qsizetype slideCount = 0;
+    for (const auto &value : encodedPresentations) {
+        if (!value.isObject()) return fail(tr("O pacote contém uma apresentação inválida."));
+        const auto object = value.toObject();
+        const auto type = object.value(QStringLiteral("type")).toString();
+        Presentation presentation;
+        presentation.id = object.value(QStringLiteral("id")).toString();
+        presentation.title = object.value(QStringLiteral("title")).toString();
+        presentation.author = object.value(QStringLiteral("author")).toString();
+        presentation.defaultTheme = object.value(QStringLiteral("defaultTheme")).toString();
+        if (type == QStringLiteral("song")) presentation.type = PresentationType::Song;
+        else if (type == QStringLiteral("text")) presentation.type = PresentationType::Text;
+        else if (type == QStringLiteral("bible")) presentation.type = PresentationType::Bible;
+        else return fail(tr("O pacote contém um tipo de apresentação desconhecido."));
+        if (presentation.id.isEmpty() || presentation.id.size() > 128
+            || presentation.title.size() > 500
+            || importedPresentationIds.contains(presentation.id)) {
+            return fail(tr("O pacote contém metadados de apresentação inválidos."));
+        }
+        importedPresentationIds.insert(presentation.id);
+        if (presentation.type == PresentationType::Bible) continue;
+        const auto slides = object.value(QStringLiteral("slides")).toArray();
+        const auto sequence = object.value(QStringLiteral("sequence")).toArray();
+        if (slides.size() > 2000 || sequence.size() > 4000
+            || slideCount + slides.size() > 10000) {
+            return fail(tr("O pacote contém slides demais."));
+        }
+        slideCount += slides.size();
+        for (const auto &slideValue : slides) {
+            if (!slideValue.isObject()) return fail(tr("O pacote contém um slide inválido."));
+            const auto slideObject = slideValue.toObject();
+            Slide slide{
+                .id = slideObject.value(QStringLiteral("id")).toString(),
+                .label = slideObject.value(QStringLiteral("label")).toString(),
+                .text = slideObject.value(QStringLiteral("text")).toString(),
+                .order = presentation.slides.size(),
+                .themeOverride = slideObject.value(QStringLiteral("themeOverride")).toString(),
+            };
+            if (slide.id.isEmpty() || slide.id.size() > 128 || slide.text.size() > 100000)
+                return fail(tr("O pacote contém um slide acima do limite permitido."));
+            presentation.slides.append(std::move(slide));
+        }
+        for (const auto &slideId : sequence) {
+            if (!slideId.isString() || slideId.toString().size() > 128)
+                return fail(tr("A sequência de slides é inválida."));
+            presentation.sequence.append(slideId.toString());
+        }
+        presentations.append(std::move(presentation));
+    }
+
+    QHash<QString, QJsonObject> mediaById;
+    for (const auto &value : encodedMedia) {
+        if (!value.isObject()) return fail(tr("O pacote contém uma referência de mídia inválida."));
+        const auto media = value.toObject();
+        const auto id = media.value(QStringLiteral("id")).toString();
+        const auto type = media.value(QStringLiteral("type")).toString();
+        if (id.isEmpty() || id.size() > 128
+            || (type != QStringLiteral("audio") && type != QStringLiteral("video")
+                && type != QStringLiteral("image"))
+            || media.value(QStringLiteral("fileName")).toString().size() > 1024
+            || mediaById.contains(id)) {
+            return fail(tr("O pacote contém uma referência de mídia inválida."));
+        }
+        mediaById.insert(id, media);
+    }
+
+    QVector<PlaylistItem> items;
+    QSet<QString> importedItemIds;
+    int unresolvedMedia = 0;
+    QHash<int, QVector<MediaItem>> localMediaItems;
+    for (const auto type : {MediaType::Audio, MediaType::Video, MediaType::Image})
+        localMediaItems.insert(static_cast<int>(type), m_mediaRepository->items(type));
+    for (const auto &value : encodedItems) {
+        if (!value.isObject()) return fail(tr("O pacote contém um item de playlist inválido."));
+        const auto object = value.toObject();
+        const auto type = object.value(QStringLiteral("type")).toString();
+        PlaylistItem item;
+        item.id = object.value(QStringLiteral("id")).toString();
+        item.referenceId = object.value(QStringLiteral("referenceId")).toString();
+        item.title = object.value(QStringLiteral("title")).toString();
+        item.durationMs = object.value(QStringLiteral("durationMs")).toVariant().toLongLong();
+        if (type == QStringLiteral("song")) item.type = PlaylistItemType::Song;
+        else if (type == QStringLiteral("text")) item.type = PlaylistItemType::Text;
+        else if (type == QStringLiteral("image")) item.type = PlaylistItemType::Image;
+        else if (type == QStringLiteral("video")) item.type = PlaylistItemType::Video;
+        else if (type == QStringLiteral("audio")) item.type = PlaylistItemType::Audio;
+        else return fail(tr("O pacote contém um tipo de item desconhecido."));
+        if (item.id.isEmpty() || item.id.size() > 128 || item.referenceId.isEmpty()
+            || item.referenceId.size() > 128 || item.title.size() > 500
+            || item.durationMs < 0 || importedItemIds.contains(item.id)) {
+            return fail(tr("O pacote contém um item de playlist inválido."));
+        }
+        importedItemIds.insert(item.id);
+        if (item.type == PlaylistItemType::Image || item.type == PlaylistItemType::Video
+            || item.type == PlaylistItemType::Audio) {
+            const auto sourceMedia = mediaById.value(item.referenceId);
+            if (!sourceMedia.isEmpty()) {
+                const auto expectedType = item.type == PlaylistItemType::Audio
+                    ? QStringLiteral("audio") : item.type == PlaylistItemType::Video
+                    ? QStringLiteral("video") : QStringLiteral("image");
+                if (sourceMedia.value(QStringLiteral("type")).toString() != expectedType)
+                    return fail(tr("O pacote contém uma referência de mídia inválida."));
+                const auto localType = item.type == PlaylistItemType::Audio ? MediaType::Audio
+                    : item.type == PlaylistItemType::Video ? MediaType::Video : MediaType::Image;
+                const auto directMatch = m_mediaRepository->item(item.referenceId);
+                if (!directMatch.id.isEmpty() && directMatch.type == localType) {
+                    item.referenceId = directMatch.id;
+                } else {
+                    const auto fileName = sourceMedia.value(QStringLiteral("fileName")).toString();
+                    const auto fileSize = sourceMedia.value(QStringLiteral("fileSize")).toVariant().toLongLong();
+                    QString matchId;
+                    int matches = 0;
+                    for (const auto &candidate : localMediaItems.value(static_cast<int>(localType))) {
+                        const QFileInfo file(candidate.path);
+                        if (file.fileName() == fileName && file.exists() && file.size() == fileSize) {
+                            matchId = candidate.id;
+                            ++matches;
+                        }
+                    }
+                    if (matches == 1) item.referenceId = matchId;
+                    else ++unresolvedMedia;
+                }
+            } else {
+                ++unresolvedMedia;
+            }
+        }
+        items.append(std::move(item));
+    }
+
+    for (const auto &presentation : presentations) {
+        if (m_presentationRepository->save(presentation).isEmpty())
+            return fail(tr("Não foi possível salvar uma apresentação recebida."));
+    }
+    int unresolvedPresentations = 0;
+    for (const auto &item : items) {
+        if ((item.type == PlaylistItemType::Song || item.type == PlaylistItemType::Text)
+            && m_presentationRepository->presentation(item.referenceId).id.isEmpty()) {
+            ++unresolvedPresentations;
+        }
+    }
+    if (!m_eventRepository->replaceEventForSync(event, items))
+        return fail(tr("Não foi possível salvar o culto recebido."));
+    refreshTextPresentations();
+    refreshSongs();
+    refreshEvents();
+    if (m_currentEventId == event.id) refreshEventItems();
+    QStringList warnings;
+    if (unresolvedMedia > 0)
+        warnings.append(tr("%1 mídias precisam ser vinculadas na biblioteca de destino.")
+                            .arg(unresolvedMedia));
+    if (unresolvedPresentations > 0)
+        warnings.append(tr("%1 letras ou textos precisam ser sincronizados novamente.")
+                            .arg(unresolvedPresentations));
+    return QJsonObject{
+        {QStringLiteral("accepted"), true},
+        {QStringLiteral("message"), warnings.isEmpty()
+             ? tr("%1 e sua playlist foram recebidos.").arg(event.title)
+             : tr("%1 foi recebido. Itens pendentes: %2")
+                   .arg(event.title, warnings.join(QStringLiteral(" ")))},
+        {QStringLiteral("unresolvedMedia"), unresolvedMedia},
+        {QStringLiteral("unresolvedPresentations"), unresolvedPresentations},
+    };
+}
 QVariantList ApplicationController::eventItems() const{return m_eventItems;}
 qint64 ApplicationController::eventDurationMs() const{return m_eventRepository&&!m_currentEventId.isEmpty()?m_eventRepository->totalDurationMs(m_currentEventId):0;}
 QVariantList ApplicationController::history()const{return m_history;}

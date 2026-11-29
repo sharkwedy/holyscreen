@@ -274,6 +274,8 @@ add_library(presenter-app
     app/MediaThumbnailer.h
     app/OnlineLyricsService.cpp
     app/OnlineLyricsService.h
+    app/EventSyncClient.cpp
+    app/EventSyncClient.h
     app/EnduranceRunner.cpp
     app/EnduranceRunner.h
     app/ProcessMetrics.cpp

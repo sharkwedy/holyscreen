@@ -116,6 +116,15 @@ Eventos organizam a ordem do culto. Selecionar um evento não apresenta um
 item; executar o item é que o apresenta. O histórico registra ações operacionais
 aceitas para recuperação e conferência.
 
+Para enviar um culto a outro computador, habilite **Configurações → Remoto** no
+destino, conecte ambos à mesma rede local e use **Sincronizar** no evento.
+Informe o endereço e a senha remota do destino. O culto com o mesmo
+identificador será substituído. Letras e textos são enviados; mídia precisa
+estar previamente disponível na biblioteca do destino e é vinculada por nome e
+tamanho. Referências bíblicas são mantidas sem copiar o texto da tradução. A
+sincronização precisa da rede local, mas a operação de cada computador continua
+offline.
+
 O painel Comunicação ao vivo controla mensagem ao público, alerta central,
 lower third, contagem regressiva e cronômetro. A comunicação com o palco
 aparece somente nas saídas Palco. Limpe overlays temporários depois do uso.

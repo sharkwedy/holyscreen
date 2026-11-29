@@ -50,7 +50,65 @@ ColumnLayout {
             onActivated: area.context.selectEvent(currentValue)
         }
         Button { text: qsTr("ABRIR"); enabled: eventPicker.currentValue !== undefined; onClicked: area.context.selectEvent(eventPicker.currentValue) }
+        Button {
+            text: area.context.syncInProgress ? qsTr("ENVIANDO…") : qsTr("SINCRONIZAR")
+            enabled: area.context.currentEventId.length > 0 && !area.context.syncInProgress
+            onClicked: syncDialog.open()
+        }
         Button { text: qsTr("EXCLUIR"); enabled: area.context.currentEventId.length > 0; onClicked: area.context.deleteEvent(area.context.currentEventId) }
+    }
+    Dialog {
+        id: syncDialog
+        title: qsTr("Enviar culto para outro computador")
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 460)
+        standardButtons: Dialog.Close
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("No computador de destino, habilite o servidor em Configurações → Remoto. Os dois computadores precisam estar na mesma rede local.")
+            }
+            TextField {
+                id: syncServerUrl
+                Layout.fillWidth: true
+                placeholderText: qsTr("Endereço do destino, por exemplo http://192.168.1.20:43120")
+                Accessible.name: qsTr("Endereço do computador de destino")
+            }
+            TextField {
+                id: syncPassword
+                Layout.fillWidth: true
+                placeholderText: qsTr("Senha do controle remoto no destino")
+                echoMode: TextInput.Password
+                Accessible.name: placeholderText
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: "#f2c879"
+                text: qsTr("O culto e as letras/textos da playlist serão substituídos no destino quando tiverem o mesmo identificador. Arquivos de mídia não são copiados; eles precisam existir na biblioteca do destino. Referências bíblicas não incluem o texto da tradução.")
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: area.context.syncStatus.length > 0
+                wrapMode: Text.WordWrap
+                color: area.context.syncSucceeded ? "#70e1a7" : "#f2c879"
+                text: area.context.syncStatus
+            }
+            Button {
+                Layout.alignment: Qt.AlignRight
+                text: area.context.syncInProgress ? qsTr("ENVIANDO…") : qsTr("ENVIAR CULTO")
+                enabled: !area.context.syncInProgress
+                         && syncServerUrl.text.trim().length > 0
+                         && syncPassword.text.length > 0
+                onClicked: {
+                    if (area.context.syncCurrentEventTo(syncServerUrl.text, syncPassword.text))
+                        syncPassword.clear()
+                }
+            }
+        }
     }
     Label { text: qsTr("Duração total: %1").arg(area.duration(area.context.eventDurationMs)); color: "#c8d5e8" }
     Flow {
