@@ -23,6 +23,11 @@ Window {
     property string bibleTranslationId: ""
     property string outputRole: "audience"
     property bool mediaEnabled: true
+    property bool liveNodeMode: false
+    property bool liveAudio: false
+    property var liveSnapshot: ({})
+    property string audioOutputId: ""
+    property var audioOutputChoices: []
     //! Perfil de transmissão da saída, usado apenas no papel broadcast.
     property var broadcastProfile: ({})
     //! Verdadeiro quando a saída de transmissão pede fundo transparente.
@@ -69,9 +74,20 @@ Window {
     Loader {
         id: roleLoader
         anchors.fill: parent
-        sourceComponent: root.outputRole === "stage" ? stageComponent
+        sourceComponent: root.liveNodeMode ? remoteOutputComponent
+                       : root.outputRole === "stage" ? stageComponent
                        : root.outputRole === "broadcast" ? broadcastComponent
                        : audienceComponent
+    }
+
+    Component {
+        id: remoteOutputComponent
+        RemoteOutputView {
+            snapshot: root.liveSnapshot
+            playAudio: root.liveAudio
+            audioOutputId: root.audioOutputId
+            audioOutputChoices: root.audioOutputChoices
+        }
     }
 
     Component {

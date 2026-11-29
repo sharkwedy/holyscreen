@@ -53,6 +53,7 @@ manualmente com o arquivo `SHA256SUMS` da release.
   armazenamento seguro do sistema quando disponível;
 - automações offline com limites contra loops, dry-run, histórico e allowlist
   de executáveis autorizados;
+- envio autenticado de cultos pela rede local, incluindo playlists e letras;
 - configuração guiada, perfis sem segredos, atalhos editáveis, interface e
   remoto em pt-BR/en-US e escala visual de 100%, 150% ou 200%.
 
