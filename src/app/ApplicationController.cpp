@@ -9,6 +9,7 @@
 #include "remote/RemoteQrCode.h"
 #include "app/AppLogger.h"
 #include "app/DiagnosticExporter.h"
+#include "app/MediaThumbnailer.h"
 #include "persistence/ApplicationDatabase.h"
 #include "core/CommandCatalog.h"
 #include "integrations/IntegrationSanitizer.h"
@@ -34,6 +35,7 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QGuiApplication>
+#include <QWindow>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLocale>
@@ -49,10 +51,12 @@
 #include <QJsonObject>
 #include <QtConcurrentRun>
 
+#include <utility>
+
 namespace churchpresenter {
 
 namespace {
-QVariantMap mapMedia(const MediaItem &item)
+QVariantMap mapMedia(const MediaItem &item, const QUrl &thumbnailSource = {})
 {
     const auto type = item.type == MediaType::Video ? QStringLiteral("video")
                     : item.type == MediaType::Image ? QStringLiteral("image")
@@ -65,6 +69,7 @@ QVariantMap mapMedia(const MediaItem &item)
         {QStringLiteral("artist"), item.artist},
         {QStringLiteral("album"), item.album},
         {QStringLiteral("type"), type},
+        {QStringLiteral("thumbnailSource"), thumbnailSource},
         {QStringLiteral("typeLabel"), type == QStringLiteral("video")
              ? QCoreApplication::translate("ApplicationController", "VÍDEO")
              : type == QStringLiteral("audio")
@@ -73,7 +78,8 @@ QVariantMap mapMedia(const MediaItem &item)
     };
 }
 
-QVariantMap mapCatalogEntry(const MediaCatalogEntry &entry, bool inPlaylist, bool favorite = false)
+QVariantMap mapCatalogEntry(const MediaCatalogEntry &entry, bool inPlaylist, bool favorite = false,
+                            const QUrl &thumbnailSource = {})
 {
     const auto type = entry.type == MediaType::Video ? QStringLiteral("video")
                     : entry.type == MediaType::Image ? QStringLiteral("image")
@@ -84,6 +90,7 @@ QVariantMap mapCatalogEntry(const MediaCatalogEntry &entry, bool inPlaylist, boo
         {QStringLiteral("path"), entry.path},
         {QStringLiteral("folderPath"), entry.folderPath},
         {QStringLiteral("type"), type},
+        {QStringLiteral("thumbnailSource"), thumbnailSource},
         {QStringLiteral("inPlaylist"), inPlaylist},
         {QStringLiteral("favorite"), favorite},
     };
@@ -339,6 +346,34 @@ ApplicationController::ApplicationController(QObject *parent)
             m_audioTransitionFadingIn = false;
         }
     });
+    connect(&m_mediaCatalogScanWatcher,
+            &QFutureWatcher<MediaCatalogSnapshot>::finished, this, [this] {
+        const auto scannedFolders = m_mediaCatalogScanFolders;
+        const auto foldersChanged = scannedFolders != m_mediaFolderPaths;
+        if (!foldersChanged) {
+            auto snapshot = m_mediaCatalogScanWatcher.result();
+            m_mediaCatalogEntries = std::move(snapshot.entries);
+            m_mediaCatalogDirectories = std::move(snapshot.directories);
+            m_thumbnailSourceCache.clear();
+            saveMediaCatalogCache();
+            rebuildMediaFolderWatcher();
+            refreshMediaCatalogViews();
+            refreshFavoriteMedia();
+        }
+        const auto shouldRescan = std::exchange(m_mediaCatalogRescanPending, false)
+            || foldersChanged;
+        if (shouldRescan) {
+            QTimer::singleShot(0, this, &ApplicationController::refreshMediaCatalog);
+        }
+    });
+    m_thumbnailRefreshDebounce.setSingleShot(true);
+    m_thumbnailRefreshDebounce.setInterval(100);
+    connect(&m_thumbnailRefreshDebounce, &QTimer::timeout, this, [this] {
+        refreshAudioLibrary();
+        refreshVideoLibrary();
+        refreshImageLibrary();
+        refreshMediaPlaylist();
+    });
     m_mediaDevices = std::make_unique<QMediaDevices>();
     connect(m_mediaDevices.get(), &QMediaDevices::audioOutputsChanged, this, [this] {
         const bool selectedDeviceWasActive = !m_audioOutputId.isEmpty()
@@ -446,12 +481,52 @@ ApplicationController::ApplicationController(QObject *parent)
         emit textVisibleChanged();
     });
     connect(&m_overlays, &OverlayController::changed, this, &ApplicationController::overlaysChanged);
-    connect(&m_updateChecker,&UpdateChecker::completed,this,[this](const QString&latest,const QUrl&url,bool available,const QString&error){
+    connect(&m_updateChecker,&UpdateChecker::completed,this,[this](const UpdateRelease &release){
+        m_updateRelease = release;
+        const auto error = release.error;
         if(!error.isEmpty())m_updateStatus=tr("Falha ao verificar: %1").arg(error);
-        else if(available)m_updateStatus=tr("Versão %1 disponível: %2").arg(latest,url.toString());
+        else if(release.available){
+            m_updateStatus = updateDownloadable()
+                ? tr("Versão %1 disponível.").arg(release.latestVersion)
+                : tr("Versão %1 disponível, mas sem pacote verificável para este sistema.")
+                      .arg(release.latestVersion);
+        }
         else m_updateStatus=tr("HolyScreen está atualizado (%1).").arg(QCoreApplication::applicationVersion());
         emit updateChanged();
     });
+
+    connect(&m_updateDownloader, &UpdateDownloader::progress, this,
+            [this](qint64 received, qint64 total) {
+        m_updateDownloadProgress = total > 0
+            ? static_cast<double>(received) / static_cast<double>(total) : 0.0;
+        emit updateDownloadChanged();
+    });
+    connect(&m_updateDownloader, &UpdateDownloader::finished, this,
+            [this](const QString &path, const QString &error) {
+        m_updateDownloading = false;
+        m_updateDownloadedPath = error.isEmpty() ? path : QString{};
+        if (!error.isEmpty()) {
+            m_updateDownloadedSha256.clear();
+            m_updateDownloadedSize = 0;
+        }
+        m_updateDownloadProgress = error.isEmpty() ? 1.0 : 0.0;
+        emit updateDownloadChanged();
+        m_updateStatus = error.isEmpty()
+            ? tr("Pacote verificado e salvo em %1.").arg(path)
+            : tr("Falha no download: %1").arg(error);
+        emit updateChanged();
+    });
+
+    // O HolyScreen só verifica atualizações quando o operador pede ou quando
+    // autoriza a verificação automática. Uma vez por dia é suficiente e não
+    // interfere numa operação ao vivo, porque nada é baixado sem um clique.
+    m_updateCheckTimer.setInterval(24 * 60 * 60 * 1000);
+    connect(&m_updateCheckTimer, &QTimer::timeout, this, &ApplicationController::checkForUpdates);
+    if (m_automaticUpdateChecks) {
+        m_updateCheckTimer.start();
+        // Uma pequena espera evita competir com a abertura das saídas.
+        QTimer::singleShot(5000, this, &ApplicationController::checkForUpdates);
+    }
     connect(&m_bibleImportWatcher, &QFutureWatcher<BibleImportResult>::finished,
             this, [this] { finishBibleImport(m_bibleImportWatcher.result()); });
 }
@@ -832,6 +907,8 @@ QString ApplicationController::stopwatchText() const { return m_overlays.stopwat
 bool ApplicationController::stopwatchRunning() const { return m_overlays.stopwatchRunning(); }
 QVariantList ApplicationController::themes() const { return m_themes; }
 QVariantMap ApplicationController::activeTheme() const { return mapTheme(m_activeTheme); }
+QString ApplicationController::bibleThemeId() const { return m_bibleThemeId; }
+QString ApplicationController::lyricsThemeId() const { return m_lyricsThemeId; }
 QVariantList ApplicationController::songs() const { return m_songs; }
 QString ApplicationController::songSearch() const { return m_songSearch; }
 QString ApplicationController::songSequence() const
@@ -862,6 +939,24 @@ bool ApplicationController::recoveredFromCrash()const{return m_recovery&&m_recov
 QVariantMap ApplicationController::diagnostics()const{return m_diagnostics;}
 QString ApplicationController::updateStatus()const{return m_updateStatus;}
 QString ApplicationController::updateEndpoint()const{return m_updateEndpoint;}
+bool ApplicationController::automaticUpdateChecks()const{return m_automaticUpdateChecks;}
+bool ApplicationController::updateAvailable()const{return m_updateRelease.available;}
+QString ApplicationController::updateLatestVersion()const{return m_updateRelease.latestVersion;}
+QString ApplicationController::updateReleaseUrl()const{return m_updateRelease.releaseUrl.toString();}
+QString ApplicationController::updateAssetName()const{return m_updateRelease.assetName;}
+bool ApplicationController::updateDownloadable()const
+{
+    return m_updateRelease.available && !m_updateRelease.assetName.isEmpty()
+        && m_updateRelease.sha256.size() == 64 && m_updateRelease.assetSize > 0
+        && UpdateChecker::isTrustedDownloadUrl(m_updateRelease.downloadUrl);
+}
+bool ApplicationController::updateDownloading()const{return m_updateDownloading;}
+double ApplicationController::updateDownloadProgress()const{return m_updateDownloadProgress;}
+QString ApplicationController::updateDownloadedPath()const{return m_updateDownloadedPath;}
+bool ApplicationController::updateInstallable()const
+{
+    return m_updateInstaller.canInstall(m_updateDownloadedPath);
+}
 QVariantList ApplicationController::bibleTranslations() const{return m_bibleTranslations;}
 bool ApplicationController::bibleImportRunning() const{return m_bibleImportActive;}
 int ApplicationController::bibleImportProgress() const
@@ -895,6 +990,10 @@ QString ApplicationController::bibleSecondaryTranslationId() const{return m_bibl
 QString ApplicationController::bibleTertiaryTranslationId() const{return m_bibleTertiaryTranslationId;}
 QString ApplicationController::bibleReferenceInput() const{return m_bibleReferenceInput;}
 QVariantList ApplicationController::bibleResults() const{return m_bibleResults;}
+QVariantList ApplicationController::favoriteBibleVerses() const
+{
+    return m_favoriteBibleVerses;
+}
 
 bool ApplicationController::toggleScreen(const QString &screenFingerprint, bool enabled)
 {
@@ -2195,6 +2294,14 @@ void ApplicationController::removeMedia(const QString &id)
     m_playlistCommands->requestRemove(id);
 }
 
+void ApplicationController::requestMediaThumbnail(const QString &path, const QString &type)
+{
+    if (!m_mediaThumbnailer) return;
+    const auto mediaType = type == QStringLiteral("video") ? MediaType::Video
+        : type == QStringLiteral("image") ? MediaType::Image : MediaType::Audio;
+    m_mediaThumbnailer->request(path, mediaType);
+}
+
 bool ApplicationController::applyRemoveMedia(const QString &id)
 {
     if (!m_mediaRepository) return false;
@@ -2402,6 +2509,14 @@ void ApplicationController::toggleMediaPause()
 
 bool ApplicationController::applyToggleMediaPause()
 {
+    // Depois de Stop, Play representa uma nova execução da playlist. Isso
+    // também cobre o estado inicial, quando ainda não há item selecionado.
+    if (mediaState() == QStringLiteral("stopped")) {
+        if (m_mediaPlaylist.isEmpty()) return false;
+        const auto firstId = m_mediaPlaylist.front().toMap()
+                                 .value(QStringLiteral("id")).toString();
+        return !firstId.isEmpty() && applyPlayMedia(firstId);
+    }
     if (currentMediaType() == QStringLiteral("image")) {
         if (m_stillMedia.playing()) m_stillMedia.pause();
         else m_stillMedia.resume();
@@ -2858,14 +2973,20 @@ QString ApplicationController::createTheme(const QString &name)
     if (!m_themeRepository) return {};
     Theme theme; theme.name = name.trimmed(); theme.fontFamily = m_clockFontFamily;
     const auto id = m_themeRepository->save(theme);
-    if (!id.isEmpty()) { refreshThemes(); applyTheme(id); }
+    if (!id.isEmpty()) refreshThemes();
     return id;
 }
 
 void ApplicationController::updateTheme(const QVariantMap &v)
 {
-    if (!m_themeRepository || m_activeTheme.id.isEmpty()) return;
-    auto &t=m_activeTheme;
+    updateThemeById(m_activeTheme.id, v);
+}
+
+bool ApplicationController::updateThemeById(const QString &id, const QVariantMap &v)
+{
+    if (!m_themeRepository || id.isEmpty()) return false;
+    auto t = m_themeRepository->theme(id);
+    if (t.id.isEmpty()) return false;
     if(v.contains("name"))t.name=v.value("name").toString();
     if(v.contains("backgroundType"))t.backgroundType=static_cast<BackgroundType>(v.value("backgroundType").toInt());
     if(v.contains("backgroundColor"))t.backgroundColor=v.value("backgroundColor").toString();
@@ -2884,12 +3005,29 @@ void ApplicationController::updateTheme(const QVariantMap &v)
     if(v.contains("shadow"))t.shadow=v.value("shadow").toBool();
     if(v.contains("shadowColor"))t.shadowColor=v.value("shadowColor").toString();
     if(v.contains("transition"))t.transition=v.value("transition").toString();
-    if (!m_themeRepository->save(t).isEmpty()) { refreshThemes(); emit activeThemeChanged(); }
+    if (m_themeRepository->save(t).isEmpty()) return false;
+    if (m_activeTheme.id == t.id) {
+        m_activeTheme = t;
+        emit activeThemeChanged();
+    }
+    refreshThemes();
+    return true;
 }
 
 void ApplicationController::deleteTheme(const QString &id)
 {
     if (!m_themeRepository || !m_themeRepository->remove(id)) return;
+    if (m_bibleThemeId == id) m_bibleThemeId.clear();
+    if (m_lyricsThemeId == id) m_lyricsThemeId.clear();
+    const auto remainingThemes = m_themeRepository->themes();
+    const auto fallbackThemeId = remainingThemes.isEmpty() ? QString{} : remainingThemes.front().id;
+    if (m_bibleThemeId.isEmpty()) m_bibleThemeId = fallbackThemeId;
+    if (m_lyricsThemeId.isEmpty()) m_lyricsThemeId = fallbackThemeId;
+    if (m_settings) {
+        m_settings->setValue(QStringLiteral("presentation/bibleThemeId"), m_bibleThemeId);
+        m_settings->setValue(QStringLiteral("presentation/lyricsThemeId"), m_lyricsThemeId);
+    }
+    emit contentThemeDefaultsChanged();
     if (m_activeTheme.id==id) m_activeTheme={};
     refreshThemes(); loadActiveTheme();
 }
@@ -2909,12 +3047,62 @@ bool ApplicationController::applyThemeSelection(const QString &id)
     return true;
 }
 
+bool ApplicationController::applyThemeForContent(const QString &scope, const QString &id)
+{
+    if (!m_themeRepository) return false;
+    const auto theme = m_themeRepository->theme(id);
+    if (theme.id.isEmpty()) return false;
+
+    const auto normalizedScope = scope.trimmed().toLower();
+    if (normalizedScope == QStringLiteral("bible")) {
+        m_bibleThemeId = id;
+        if (m_settings)
+            m_settings->setValue(QStringLiteral("presentation/bibleThemeId"), id);
+        if (currentPresentationType() == QStringLiteral("bible")) {
+            auto presentation = m_textPresentation.presentation();
+            presentation.defaultTheme = id;
+            m_textPresentation.setPresentation(presentation);
+            m_activeTheme = theme;
+            emit currentPresentationChanged();
+            emit activeThemeChanged();
+        }
+    } else if (normalizedScope == QStringLiteral("lyrics")) {
+        m_lyricsThemeId = id;
+        if (m_settings)
+            m_settings->setValue(QStringLiteral("presentation/lyricsThemeId"), id);
+        if (currentPresentationType() == QStringLiteral("song")) {
+            auto presentation = m_textPresentation.presentation();
+            presentation.defaultTheme = id;
+            m_textPresentation.setPresentation(presentation);
+            saveCurrentPresentation();
+            m_activeTheme = theme;
+            emit currentPresentationChanged();
+            emit activeThemeChanged();
+        }
+    } else {
+        return false;
+    }
+    emit contentThemeDefaultsChanged();
+    return true;
+}
+
 QString ApplicationController::createSong(const QString &title, const QString &author,
-                                          const QString &structuredLyrics, const QString &sequenceText)
+                                           const QString &structuredLyrics, const QString &sequenceText)
+{
+    const auto id = saveSongToLibrary(title, author, structuredLyrics, sequenceText);
+    if (!id.isEmpty()) selectSong(id);
+    return id;
+}
+
+QString ApplicationController::saveSongToLibrary(const QString &title, const QString &author,
+                                                  const QString &structuredLyrics,
+                                                  const QString &sequenceText)
 {
     if (m_autosave && !m_autosave->flush()) return {};
     if(!m_presentationRepository)return{};
-    Presentation song{.type=PresentationType::Song,.title=title.trimmed(),.author=author.trimmed(),.defaultTheme=m_activeTheme.id};
+    Presentation song{.type=PresentationType::Song,.title=title.trimmed(),.author=author.trimmed(),
+                      .defaultTheme=m_lyricsThemeId.isEmpty() ? m_activeTheme.id
+                                                             : m_lyricsThemeId};
     const auto blocks=structuredLyrics.split(QRegularExpression(QStringLiteral("\\n\\s*\\n")),Qt::SkipEmptyParts);
     QHash<QString,QString> sectionIds;
     for(const auto&block:blocks){
@@ -2927,7 +3115,38 @@ QString ApplicationController::createSong(const QString &title, const QString &a
     for(const auto&label:requested)if(sectionIds.contains(label))song.sequence.append(sectionIds[label]);
     if(song.sequence.isEmpty())for(const auto&s:song.slides)song.sequence.append(s.id);
     if(song.slides.isEmpty())return{};
-    const auto id=m_presentationRepository->save(song);if(!id.isEmpty()){refreshSongs();selectSong(id);}return id;
+    const auto id=m_presentationRepository->save(song);if(!id.isEmpty())refreshSongs();return id;
+}
+
+bool ApplicationController::storeVagalumeApiKey(const QString &apiKey)
+{
+    return m_secretStore && !apiKey.trimmed().isEmpty()
+        && m_secretStore->store(QStringLiteral("online-lyrics/vagalume-api-key"), apiKey.trimmed());
+}
+
+bool ApplicationController::clearVagalumeApiKey()
+{
+    return m_secretStore && m_secretStore->remove(
+        QStringLiteral("online-lyrics/vagalume-api-key"));
+}
+
+QString ApplicationController::vagalumeApiKey() const
+{
+    if (!m_secretStore) return {};
+    const auto stored = m_secretStore->retrieve(
+        QStringLiteral("online-lyrics/vagalume-api-key"));
+    return stored.has_value() ? *stored : QString{};
+}
+
+bool ApplicationController::secretStoragePersistent() const
+{
+    return m_secretStore && m_secretStore->isPersistent();
+}
+
+QString ApplicationController::secretStorageName() const
+{
+    return m_secretStore ? m_secretStore->backendName()
+                         : SecretStoreFactory::platformBackendName();
 }
 
 void ApplicationController::selectSong(const QString &id)
@@ -3015,7 +3234,90 @@ bool ApplicationController::exportDiagnostics(const QUrl &destination)
     return exported;
 }
 void ApplicationController::runBenchmark(){QElapsedTimer timer;timer.start();volatile quint64 checksum=0;for(int frame=0;frame<100000;++frame)checksum+=qHash(QString::number(frame));const auto elapsed=std::max<qint64>(1,timer.nsecsElapsed());m_diagnostics["benchmarkOperationsPerSecond"]=static_cast<qint64>(100000.0*1e9/elapsed);m_diagnostics["benchmarkChecksum"]=static_cast<qulonglong>(checksum);m_diagnostics["benchmarkAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);emit diagnosticsChanged();}
-void ApplicationController::checkForUpdates(){m_updateStatus=tr("Verificando...");emit updateChanged();m_updateChecker.check(UpdateChecker::defaultEndpoint(),QCoreApplication::applicationVersion());}
+void ApplicationController::checkForUpdates()
+{
+    m_updateStatus = tr("Verificando...");
+    emit updateChanged();
+    m_updateChecker.check(UpdateChecker::defaultEndpoint(), QCoreApplication::applicationVersion());
+}
+
+void ApplicationController::setAutomaticUpdateChecks(bool enabled)
+{
+    if (m_automaticUpdateChecks == enabled) return;
+    m_automaticUpdateChecks = enabled;
+    saveSetting(QStringLiteral("automaticUpdateChecks"), enabled);
+    // A verificação periódica só existe enquanto o operador a mantém ligada; o
+    // HolyScreen é offline por padrão e não fala com a rede sem autorização.
+    if (enabled) {
+        m_updateCheckTimer.start();
+        checkForUpdates();
+    } else {
+        m_updateCheckTimer.stop();
+    }
+    emit updateChanged();
+}
+
+void ApplicationController::downloadUpdate()
+{
+    if (m_updateDownloading) return;
+    if (!updateDownloadable()) {
+        setStatusMessage(tr("Não há pacote verificável para baixar."));
+        return;
+    }
+    const auto directory = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    const auto destination = directory.isEmpty()
+        ? m_dataDirectory + QStringLiteral("/updates") : directory;
+
+    m_updateDownloading = true;
+    m_updateDownloadProgress = 0.0;
+    m_updateDownloadedPath.clear();
+    m_updateDownloadedSha256 = m_updateRelease.sha256;
+    m_updateDownloadedSize = m_updateRelease.assetSize;
+    emit updateDownloadChanged();
+    m_updateStatus = tr("Baixando %1...").arg(m_updateRelease.assetName);
+    emit updateChanged();
+
+    m_updateDownloader.start(m_updateRelease.downloadUrl, m_updateRelease.sha256,
+                             m_updateRelease.assetSize, destination,
+                             m_updateRelease.assetName);
+}
+
+void ApplicationController::cancelUpdateDownload()
+{
+    if (m_updateDownloading) m_updateDownloader.cancel();
+}
+
+bool ApplicationController::installDownloadedUpdate()
+{
+    if (m_updateDownloading) return false;
+
+    QString error;
+    if (!m_updateInstaller.install(m_updateDownloadedPath, m_updateDownloadedSha256,
+                                   m_updateDownloadedSize, &error)) {
+        m_updateStatus = tr("Não foi possível instalar a atualização: %1").arg(error);
+        emit updateChanged();
+        emit updateDownloadChanged();
+        return false;
+    }
+
+    m_updateStatus = tr("Instalador iniciado. Encerrando o HolyScreen...");
+    emit updateChanged();
+    QTimer::singleShot(0, QCoreApplication::instance(), [] {
+        // Fechar as janelas dispara o mesmo caminho usado pelo operador, que
+        // salva o layout. quit() é a garantia final para janelas de saída.
+        for (auto *window : QGuiApplication::allWindows()) {
+            if (window) window->close();
+        }
+        QCoreApplication::quit();
+    });
+    return true;
+}
+
+bool ApplicationController::revealUpdateDownload()
+{
+    if (m_updateDownloadedPath.isEmpty()) return false;
+    return openFileLocation(m_updateDownloadedPath);
+}
 
 int ApplicationController::importBibleTranslation(const QUrl &source)
 {
@@ -3240,7 +3542,12 @@ bool ApplicationController::applyBibleSearch(const QString &referenceInput)
         if (versions.isEmpty()) continue;
         const auto label = QStringLiteral("%1 %2:%3")
             .arg(bookName).arg(reference->chapter).arg(verseNumber);
+        const auto referenceKey = QStringLiteral("%1:%2:%3")
+            .arg(static_cast<int>(reference->book)).arg(reference->chapter).arg(verseNumber);
         m_bibleResults.append(QVariantMap{
+            {QStringLiteral("referenceKey"), referenceKey},
+            {QStringLiteral("bookId"), static_cast<int>(reference->book)},
+            {QStringLiteral("chapter"), reference->chapter},
             {QStringLiteral("verse"), verseNumber},
             {QStringLiteral("label"), label},
             {QStringLiteral("text"), combinedTexts.join(QStringLiteral("\n\n"))},
@@ -3264,6 +3571,7 @@ void ApplicationController::showBibleVerse(int index)
         .id = QUuid::createUuid().toString(QUuid::WithoutBraces),
         .type = PresentationType::Bible,
         .title = m_bibleReferenceInput.trimmed(),
+        .defaultTheme = m_bibleThemeId,
     };
     for (int slideIndex = 0; slideIndex < m_bibleResults.size(); ++slideIndex) {
         const auto result = m_bibleResults.at(slideIndex).toMap();
@@ -3275,9 +3583,39 @@ void ApplicationController::showBibleVerse(int index)
         });
     }
     m_textPresentation.setPresentation(std::move(presentation));
+    loadActiveTheme();
     emit currentPresentationChanged();
     emit textSlidesChanged();
     showTextSlide(index);
+}
+
+void ApplicationController::toggleFavoriteBibleVerse(int index)
+{
+    if (index < 0 || index >= m_bibleResults.size()) return;
+    const auto result = m_bibleResults.at(index).toMap();
+    const auto referenceKey = result.value(QStringLiteral("referenceKey")).toString();
+    if (referenceKey.isEmpty()) return;
+
+    for (int favoriteIndex = 0; favoriteIndex < m_favoriteBibleVerses.size();
+         ++favoriteIndex) {
+        const auto favorite = m_favoriteBibleVerses.at(favoriteIndex).toMap();
+        if (favorite.value(QStringLiteral("referenceKey")).toString() == referenceKey) {
+            m_favoriteBibleVerses.removeAt(favoriteIndex);
+            saveFavoriteBibleVerses();
+            emit favoriteBibleVersesChanged();
+            setStatusMessage(tr("%1 removido dos favoritos.")
+                                 .arg(result.value(QStringLiteral("label")).toString()));
+            return;
+        }
+    }
+
+    auto favorite = result;
+    favorite.remove(QStringLiteral("versions"));
+    m_favoriteBibleVerses.append(favorite);
+    saveFavoriteBibleVerses();
+    emit favoriteBibleVersesChanged();
+    setStatusMessage(tr("%1 adicionado aos favoritos.")
+                         .arg(result.value(QStringLiteral("label")).toString()));
 }
 
 QVariantList ApplicationController::bibleChapterNumbers(int bookId) const
@@ -3338,6 +3676,39 @@ QString ApplicationController::bibleTextForSlide(
         }
     }
     return result.value(QStringLiteral("text")).toString();
+}
+
+QVariantList ApplicationController::compareBibleReference(const QString &referenceInput) const
+{
+    QVariantList comparison;
+    if (!m_bibleRepository) return comparison;
+    const auto reference = m_bibleReferenceParser.parse(referenceInput.trimmed());
+    if (!reference.has_value()) return comparison;
+
+    const auto bookName = bibleBookName(reference->book);
+    for (const auto &translation : m_bibleRepository->translations()) {
+        QVariantList verses;
+        for (const auto &verse : m_bibleRepository->verses(translation.id,
+                                                            reference.value())) {
+            verses.append(QVariantMap{
+                {QStringLiteral("label"), QStringLiteral("%1 %2:%3")
+                     .arg(bookName).arg(verse.chapter).arg(verse.verse)},
+                {QStringLiteral("bookId"), static_cast<int>(verse.book)},
+                {QStringLiteral("chapter"), verse.chapter},
+                {QStringLiteral("verse"), verse.verse},
+                {QStringLiteral("text"), verse.text},
+            });
+        }
+        if (verses.isEmpty()) continue;
+        comparison.append(QVariantMap{
+            {QStringLiteral("translationId"), translation.id},
+            {QStringLiteral("name"), translation.name},
+            {QStringLiteral("abbreviation"), translation.abbreviation},
+            {QStringLiteral("language"), translation.language},
+            {QStringLiteral("verses"), verses},
+        });
+    }
+    return comparison;
 }
 
 void ApplicationController::setWallpaperColor(const QString &color)
@@ -3511,21 +3882,21 @@ void ApplicationController::setAudioFileSearch(const QString &search)
 {
     if (m_audioFileSearch == search) return;
     m_audioFileSearch = search;
-    refreshMediaCatalogViews();
+    refreshMediaCatalogView(MediaType::Audio);
 }
 
 void ApplicationController::setVideoFileSearch(const QString &search)
 {
     if (m_videoFileSearch == search) return;
     m_videoFileSearch = search;
-    refreshMediaCatalogViews();
+    refreshMediaCatalogView(MediaType::Video);
 }
 
 void ApplicationController::setImageFileSearch(const QString &search)
 {
     if (m_imageFileSearch == search) return;
     m_imageFileSearch = search;
-    refreshMediaCatalogViews();
+    refreshMediaCatalogView(MediaType::Image);
 }
 
 void ApplicationController::setStageMessage(const QString &message)
@@ -3915,6 +4286,13 @@ void ApplicationController::loadSettings()
         : overridePath;
     m_dataDirectory=appData;
     QDir().mkpath(appData);
+    m_mediaThumbnailer = std::make_unique<MediaThumbnailer>(
+        QDir(appData).filePath(QStringLiteral("thumbnails")), this);
+    connect(m_mediaThumbnailer.get(), &MediaThumbnailer::thumbnailReady,
+            this, [this](const QString &path, const QUrl &source) {
+        m_thumbnailSourceCache.insert(path, source);
+        m_thumbnailRefreshDebounce.start();
+    });
     const auto databasePath = appData + QStringLiteral("/presenter.db");
     m_recovery=std::make_unique<DataRecoveryService>(appData);
     if(!m_recovery->applyPendingRestore())qWarning()<<"Could not apply pending database restore";
@@ -3996,9 +4374,15 @@ void ApplicationController::loadSettings()
     }
     m_mediaFolderPaths = m_settings->value(QStringLiteral("library/mediaFolders"), QStringList{}).toStringList();
     m_favoriteMediaPaths = m_settings->value(QStringLiteral("library/favoriteMedia"), QStringList{}).toStringList();
+    const auto favoriteBibleDocument = QJsonDocument::fromJson(
+        m_settings->value(QStringLiteral("bible/favoriteVerses")).toByteArray());
+    if (favoriteBibleDocument.isArray())
+        m_favoriteBibleVerses = favoriteBibleDocument.array().toVariantList();
     m_biblePrimaryTranslationId = m_settings->value(QStringLiteral("bible/primaryTranslationId")).toString();
     m_bibleSecondaryTranslationId = m_settings->value(QStringLiteral("bible/secondaryTranslationId")).toString();
     m_bibleTertiaryTranslationId = m_settings->value(QStringLiteral("bible/tertiaryTranslationId")).toString();
+    m_bibleThemeId = m_settings->value(QStringLiteral("presentation/bibleThemeId")).toString();
+    m_lyricsThemeId = m_settings->value(QStringLiteral("presentation/lyricsThemeId")).toString();
     AppLogger::setDebugMessagesEnabled(m_debugEnabled && m_debugLogging);
     const auto legacyVolume = m_settings->value(QStringLiteral("presentation/videoVolume"),
         m_settings->value(QStringLiteral("presentation/audioVolume"), 0.8)).toDouble();
@@ -4013,6 +4397,8 @@ void ApplicationController::loadSettings()
         QStringLiteral("presentation/mediaSmoothTransition"), false).toBool();
     m_video.setLoop(m_mediaRepeatMode == QStringLiteral("one"));
     m_updateEndpoint = UpdateChecker::defaultEndpoint().toString();
+    m_automaticUpdateChecks = m_settings->value(
+        QStringLiteral("presentation/automaticUpdateChecks"), false).toBool();
     const auto storedImageFit = m_settings->value(QStringLiteral("presentation/imageFit"), QStringLiteral("contain")).toString();
     m_images.setFit(storedImageFit == QStringLiteral("cover") ? ImageFit::Cover
                     : storedImageFit == QStringLiteral("stretch") ? ImageFit::Stretch
@@ -4027,6 +4413,7 @@ void ApplicationController::loadSettings()
     if (!m_mediaRepository->open()) {
         qWarning() << "Failed to open media database";
     }
+    restoreMediaCatalogCache();
     refreshAudioLibrary();
     refreshVideoLibrary();
     refreshMediaPlaylist();
@@ -4043,6 +4430,19 @@ void ApplicationController::loadSettings()
     if (m_themeRepository->themes().isEmpty()) {
         Theme standard; standard.name=tr("Padrão"); standard.fontFamily=m_clockFontFamily;
         m_themeRepository->save(standard);
+    }
+    const auto availableThemes = m_themeRepository->themes();
+    const auto themeExists = [&availableThemes](const QString &id) {
+        return std::ranges::any_of(availableThemes, [&id](const Theme &theme) {
+            return theme.id == id;
+        });
+    };
+    const auto defaultThemeId = availableThemes.isEmpty() ? QString{} : availableThemes.front().id;
+    if (!themeExists(m_bibleThemeId)) m_bibleThemeId = defaultThemeId;
+    if (!themeExists(m_lyricsThemeId)) m_lyricsThemeId = defaultThemeId;
+    if (m_settings) {
+        m_settings->setValue(QStringLiteral("presentation/bibleThemeId"), m_bibleThemeId);
+        m_settings->setValue(QStringLiteral("presentation/lyricsThemeId"), m_lyricsThemeId);
     }
     refreshThemes(); loadActiveTheme();
     refreshSongs();
@@ -4064,6 +4464,12 @@ void ApplicationController::loadSettings()
 
     m_outputs.restore(m_settings->value(QStringLiteral("outputs/items")).toStringList());
 
+}
+
+QUrl ApplicationController::thumbnailSourceFor(const QString &path, MediaType type)
+{
+    if (type == MediaType::Image) return QUrl::fromLocalFile(path);
+    return m_thumbnailSourceCache.value(path);
 }
 
 void ApplicationController::saveSetting(const QString &key, const QVariant &value)
@@ -4095,6 +4501,29 @@ void ApplicationController::saveMediaFolders()
     }
 }
 
+void ApplicationController::saveMediaCatalogCache()
+{
+    if (!m_settings) return;
+    const MediaCatalogSnapshot snapshot{
+        .entries = m_mediaCatalogEntries,
+        .directories = m_mediaCatalogDirectories,
+    };
+    m_settings->setValue(QStringLiteral("library/mediaCatalogCache"),
+                         MediaFolderScanner::encodeCache(snapshot, m_mediaFolderPaths));
+}
+
+bool ApplicationController::restoreMediaCatalogCache()
+{
+    if (!m_settings) return false;
+    auto snapshot = MediaFolderScanner::decodeCache(
+        m_settings->value(QStringLiteral("library/mediaCatalogCache")).toByteArray(),
+        m_mediaFolderPaths);
+    if (!snapshot.has_value()) return false;
+    m_mediaCatalogEntries = std::move(snapshot->entries);
+    m_mediaCatalogDirectories = std::move(snapshot->directories);
+    return true;
+}
+
 void ApplicationController::saveFavoriteMedia()
 {
     if (m_settings) {
@@ -4102,53 +4531,67 @@ void ApplicationController::saveFavoriteMedia()
     }
 }
 
+void ApplicationController::saveFavoriteBibleVerses()
+{
+    if (!m_settings) return;
+    m_settings->setValue(
+        QStringLiteral("bible/favoriteVerses"),
+        QJsonDocument::fromVariant(m_favoriteBibleVerses).toJson(QJsonDocument::Compact));
+}
+
 void ApplicationController::rebuildMediaFolderWatcher()
 {
     const auto watched = m_mediaFolderWatcher.directories();
     if (!watched.isEmpty()) m_mediaFolderWatcher.removePaths(watched);
-
-    QSet<QString> directories;
-    for (const auto &folder : m_mediaFolderPaths) {
-        const QFileInfo info(folder);
-        if (!info.isDir()) continue;
-        directories.insert(info.canonicalFilePath());
-        QDirIterator iterator(folder,
-                              QDir::Dirs | QDir::Readable | QDir::NoDotAndDotDot | QDir::NoSymLinks,
-                              QDirIterator::Subdirectories);
-        while (iterator.hasNext()) {
-            const auto path = QFileInfo(iterator.next()).canonicalFilePath();
-            if (!path.isEmpty()) directories.insert(path);
-        }
-    }
-    if (!directories.isEmpty()) m_mediaFolderWatcher.addPaths(directories.values());
+    if (!m_mediaCatalogDirectories.isEmpty())
+        m_mediaFolderWatcher.addPaths(m_mediaCatalogDirectories);
 }
 
 void ApplicationController::refreshMediaCatalog()
 {
-    m_mediaCatalogEntries = m_mediaFolderScanner.scan(m_mediaFolderPaths);
-    rebuildMediaFolderWatcher();
-    refreshMediaCatalogViews();
-    refreshFavoriteMedia();
+    if (m_mediaCatalogScanWatcher.isRunning()) {
+        m_mediaCatalogRescanPending = true;
+        return;
+    }
+    m_mediaCatalogScanFolders = m_mediaFolderPaths;
+    const auto folders = m_mediaCatalogScanFolders;
+    m_mediaCatalogScanWatcher.setFuture(QtConcurrent::run([folders] {
+        return MediaFolderScanner{}.scanSnapshot(folders);
+    }));
 }
 
-void ApplicationController::refreshMediaCatalogViews()
+QVariantList ApplicationController::mediaCatalogView(MediaType type, const QString &search)
 {
     QSet<QString> playlistPaths;
     if (m_mediaRepository) {
         for (const auto &item : m_mediaRepository->playlistItems()) playlistPaths.insert(item.path);
     }
 
-    const auto mapEntries = [&](MediaType type, const QString &search) {
-        QVariantList result;
-        for (const auto &entry : MediaFolderScanner::filter(m_mediaCatalogEntries, type, search)) {
-            result.append(mapCatalogEntry(entry, playlistPaths.contains(entry.path),
-                                          m_favoriteMediaPaths.contains(entry.path)));
-        }
-        return result;
-    };
-    m_folderAudioFiles = mapEntries(MediaType::Audio, m_audioFileSearch);
-    m_folderVideoFiles = mapEntries(MediaType::Video, m_videoFileSearch);
-    m_folderImageFiles = mapEntries(MediaType::Image, m_imageFileSearch);
+    QVariantList result;
+    for (const auto &entry : MediaFolderScanner::filter(m_mediaCatalogEntries, type, search)) {
+        result.append(mapCatalogEntry(entry, playlistPaths.contains(entry.path),
+                                      m_favoriteMediaPaths.contains(entry.path),
+                                      thumbnailSourceFor(entry.path, entry.type)));
+    }
+    return result;
+}
+
+void ApplicationController::refreshMediaCatalogViews()
+{
+    m_folderAudioFiles = mediaCatalogView(MediaType::Audio, m_audioFileSearch);
+    m_folderVideoFiles = mediaCatalogView(MediaType::Video, m_videoFileSearch);
+    m_folderImageFiles = mediaCatalogView(MediaType::Image, m_imageFileSearch);
+    emit mediaCatalogChanged();
+}
+
+void ApplicationController::refreshMediaCatalogView(MediaType type)
+{
+    if (type == MediaType::Audio)
+        m_folderAudioFiles = mediaCatalogView(type, m_audioFileSearch);
+    else if (type == MediaType::Video)
+        m_folderVideoFiles = mediaCatalogView(type, m_videoFileSearch);
+    else
+        m_folderImageFiles = mediaCatalogView(type, m_imageFileSearch);
     emit mediaCatalogChanged();
 }
 
@@ -4168,7 +4611,8 @@ void ApplicationController::refreshFavoriteMedia()
         if (!info.isFile()) continue;
 
         if (playlistItems.contains(path)) {
-            auto mapped = mapMedia(playlistItems.value(path));
+            const auto item = playlistItems.value(path);
+            auto mapped = mapMedia(item, thumbnailSourceFor(item.path, item.type));
             mapped.insert(QStringLiteral("fileName"), info.fileName());
             mapped.insert(QStringLiteral("favorite"), true);
             mapped.insert(QStringLiteral("inPlaylist"), true);
@@ -4180,19 +4624,23 @@ void ApplicationController::refreshFavoriteMedia()
             m_mediaCatalogEntries.cbegin(), m_mediaCatalogEntries.cend(),
             [&](const auto &entry) { return entry.path == path; });
         if (catalogEntry != m_mediaCatalogEntries.cend()) {
-            updated.append(mapCatalogEntry(*catalogEntry, false, true));
+            updated.append(mapCatalogEntry(*catalogEntry, false, true,
+                                           thumbnailSourceFor(catalogEntry->path,
+                                                              catalogEntry->type)));
             continue;
         }
 
         const auto type = MediaFolderScanner::mediaTypeForFile(path);
         if (!type.has_value()) continue;
-        updated.append(mapCatalogEntry(MediaCatalogEntry{
+        const MediaCatalogEntry entry{
             .type = type.value(),
             .fileName = info.fileName(),
             .title = info.completeBaseName(),
             .path = path,
             .folderPath = info.absolutePath(),
-        }, false, true));
+        };
+        updated.append(mapCatalogEntry(entry, false, true,
+                                       thumbnailSourceFor(entry.path, entry.type)));
     }
     m_favoriteMedia = updated;
     emit favoriteMediaChanged();
@@ -4202,7 +4650,9 @@ void ApplicationController::refreshMediaPlaylist()
 {
     QVariantList updated;
     if (m_mediaRepository) {
-        for (const auto &item : m_mediaRepository->playlistItems()) updated.append(mapMedia(item));
+        for (const auto &item : m_mediaRepository->playlistItems()) {
+            updated.append(mapMedia(item, thumbnailSourceFor(item.path, item.type)));
+        }
     }
     m_mediaPlaylist = updated;
     emit mediaPlaylistChanged();
@@ -4231,7 +4681,7 @@ void ApplicationController::refreshAudioLibrary()
     QVariantList updated;
     if (m_mediaRepository) {
         for (const auto &item : m_mediaRepository->items(MediaType::Audio)) {
-            updated.append(mapMedia(item));
+            updated.append(mapMedia(item, thumbnailSourceFor(item.path, item.type)));
         }
     }
     m_audioLibrary = updated;
@@ -4255,7 +4705,9 @@ void ApplicationController::refreshVideoLibrary()
 {
     QVariantList updated;
     if (m_mediaRepository) {
-        for (const auto &item : m_mediaRepository->items(MediaType::Video)) updated.append(mapMedia(item));
+        for (const auto &item : m_mediaRepository->items(MediaType::Video)) {
+            updated.append(mapMedia(item, thumbnailSourceFor(item.path, item.type)));
+        }
     }
     m_videoLibrary = updated;
     emit videoLibraryChanged();
@@ -4278,7 +4730,9 @@ void ApplicationController::refreshImageLibrary()
     QVector<MediaItem> playlist;
     if (m_mediaRepository) {
         playlist = m_mediaRepository->items(MediaType::Image);
-        for (const auto &item : playlist) updated.append(mapMedia(item));
+        for (const auto &item : playlist) {
+            updated.append(mapMedia(item, thumbnailSourceFor(item.path, item.type)));
+        }
     }
     m_imageLibrary = updated;
     m_images.setPlaylist(std::move(playlist));
@@ -4360,7 +4814,12 @@ void ApplicationController::loadActiveTheme()
 {
     Theme selected;
     if(m_themeRepository){
-        const auto id=m_textPresentation.presentation().defaultTheme;
+        auto id=m_textPresentation.presentation().defaultTheme;
+        if (id.isEmpty() && m_textPresentation.presentation().type == PresentationType::Bible)
+            id = m_bibleThemeId;
+        else if (id.isEmpty()
+                 && m_textPresentation.presentation().type == PresentationType::Song)
+            id = m_lyricsThemeId;
         if(!id.isEmpty())selected=m_themeRepository->theme(id);
         if(selected.id.isEmpty()){const auto all=m_themeRepository->themes();if(!all.isEmpty())selected=all.front();}
     }
