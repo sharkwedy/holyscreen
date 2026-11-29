@@ -58,6 +58,7 @@ QVector<MediaCatalogEntry> MediaFolderScanner::scan(const QStringList &folders) 
 MediaCatalogSnapshot MediaFolderScanner::scanSnapshot(const QStringList &folders) const
 {
     MediaCatalogSnapshot snapshot;
+    snapshot.entries.reserve(256);
     QSet<QString> visitedFiles;
     QSet<QString> visitedDirectories;
 
@@ -79,16 +80,19 @@ MediaCatalogSnapshot MediaFolderScanner::scanSnapshot(const QStringList &folders
                 continue;
             }
             const auto type = mediaTypeForFile(fileInfo.fileName());
-            const auto canonicalPath = fileInfo.canonicalFilePath();
-            if (!type.has_value() || canonicalPath.isEmpty() || visitedFiles.contains(canonicalPath)) {
+            // NoSymLinks excludes symbolic links, so resolving every file through
+            // canonicalFilePath() only adds a filesystem lookup per entry. A
+            // normalized absolute path is sufficient for deduplication here.
+            const auto normalizedPath = QDir::cleanPath(fileInfo.absoluteFilePath());
+            if (!type.has_value() || normalizedPath.isEmpty() || visitedFiles.contains(normalizedPath)) {
                 continue;
             }
-            visitedFiles.insert(canonicalPath);
+            visitedFiles.insert(normalizedPath);
             snapshot.entries.append(MediaCatalogEntry{
                 .type = type.value(),
                 .fileName = fileInfo.fileName(),
                 .title = fileInfo.completeBaseName(),
-                .path = canonicalPath,
+                .path = normalizedPath,
                 .folderPath = canonicalFolder,
             });
         }
@@ -107,6 +111,7 @@ QVector<MediaCatalogEntry> MediaFolderScanner::filter(
     const QVector<MediaCatalogEntry> &entries, MediaType type, const QString &fileNameQuery)
 {
     QVector<MediaCatalogEntry> result;
+    result.reserve(entries.size());
     const auto query = fileNameQuery.trimmed();
     for (const auto &entry : entries) {
         if (entry.type != type) continue;
