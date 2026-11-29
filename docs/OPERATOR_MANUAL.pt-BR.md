@@ -125,6 +125,18 @@ tamanho. Referências bíblicas são mantidas sem copiar o texto da tradução. 
 sincronização precisa da rede local, mas a operação de cada computador continua
 offline.
 
+Para usar vários computadores como saídas sincronizadas, habilite **Remoto** no
+computador coordenador e defina uma senha. Em cada computador de saída, abra
+**Configurações → Remoto → Saída em outro computador**, informe a URL e a mesma
+senha, guarde a senha e habilite **Usar este computador como nó de saída**.
+Configure as telas e a saída de áudio localmente em cada computador. Cada tela
+configurada acompanha a apresentação; o áudio pode ser ligado ou desligado por
+nó e usa o dispositivo de áudio escolhido naquele computador. Um computador sem
+tela também pode atuar como nó somente de áudio. Para reproduzir mídia, importe
+o mesmo arquivo na biblioteca local de cada nó; o HolyScreen associa arquivos
+com o mesmo nome e tamanho. O sincronismo ao vivo funciona na rede local e
+reconecta quando a conexão cai.
+
 O painel Comunicação ao vivo controla mensagem ao público, alerta central,
 lower third, contagem regressiva e cronômetro. A comunicação com o palco
 aparece somente nas saídas Palco. Limpe overlays temporários depois do uso.

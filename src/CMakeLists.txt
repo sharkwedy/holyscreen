@@ -276,6 +276,8 @@ add_library(presenter-app
     app/OnlineLyricsService.h
     app/EventSyncClient.cpp
     app/EventSyncClient.h
+    app/LiveOutputNodeClient.cpp
+    app/LiveOutputNodeClient.h
     app/EnduranceRunner.cpp
     app/EnduranceRunner.h
     app/ProcessMetrics.cpp
@@ -386,6 +388,7 @@ qt_add_qml_module(presenter-ui
         ui/operator/BibleComparisonDialog.qml
         ui/operator/QuickBibleSearch.qml
         ui/output/OutputWindow.qml
+        ui/output/RemoteOutputView.qml
         ui/output/AudienceView.qml
         ui/output/BroadcastView.qml
         ui/output/StageOutputView.qml

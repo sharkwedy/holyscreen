@@ -9,6 +9,7 @@
 #include "app/contexts/MediaContext.h"
 #include "app/contexts/OutputContext.h"
 #include "app/ConfigurationProfileService.h"
+#include "app/LiveOutputNodeClient.h"
 #include "automation/AutomationEngine.h"
 #include "automation/LocalTimeTriggerScheduler.h"
 #include "automation/QtProcessRunner.h"
@@ -138,6 +139,11 @@ class ApplicationController final : public QObject {
     Q_PROPERTY(int remoteClients READ remoteClients NOTIFY remoteChanged)
     Q_PROPERTY(int remoteSessions READ remoteSessions NOTIFY remoteChanged)
     Q_PROPERTY(QString remoteError READ remoteError NOTIFY remoteChanged)
+    Q_PROPERTY(bool liveOutputNodeEnabled READ liveOutputNodeEnabled WRITE setLiveOutputNodeEnabled NOTIFY liveOutputNodeChanged)
+    Q_PROPERTY(QString liveOutputNodeServer READ liveOutputNodeServer WRITE setLiveOutputNodeServer NOTIFY liveOutputNodeChanged)
+    Q_PROPERTY(bool liveOutputNodeConnected READ liveOutputNodeConnected NOTIFY liveOutputNodeChanged)
+    Q_PROPERTY(QJsonObject liveOutputNodeSnapshot READ liveOutputNodeSnapshot NOTIFY liveOutputNodeChanged)
+    Q_PROPERTY(bool liveOutputNodeAudio READ liveOutputNodeAudio WRITE setLiveOutputNodeAudio NOTIFY liveOutputNodeChanged)
     Q_PROPERTY(bool blackout READ blackout NOTIFY blackoutChanged)
     Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
     Q_PROPERTY(QVariantList automationRuns READ automationRuns NOTIFY automationRunsChanged)
@@ -614,6 +620,7 @@ public:
     Q_INVOKABLE bool scheduleRestore(const QUrl &source);
     Q_INVOKABLE bool exportDiagnostics(const QUrl &destination);
     Q_INVOKABLE bool setRemotePassword(const QString &password);
+    Q_INVOKABLE bool setLiveOutputNodePassword(const QString &password);
     Q_INVOKABLE void revokeRemoteSessions();
     Q_INVOKABLE void runBenchmark();
     Q_INVOKABLE void checkForUpdates();
@@ -680,6 +687,14 @@ public slots:
     void setRemoteEnabled(bool enabled);
     void setRemotePort(int port);
     void setRemoteInterface(const QString &interfaceAddress);
+    [[nodiscard]] bool liveOutputNodeEnabled() const;
+    void setLiveOutputNodeEnabled(bool enabled);
+    [[nodiscard]] QString liveOutputNodeServer() const;
+    void setLiveOutputNodeServer(const QString &server);
+    [[nodiscard]] bool liveOutputNodeConnected() const;
+    [[nodiscard]] QJsonObject liveOutputNodeSnapshot() const;
+    [[nodiscard]] bool liveOutputNodeAudio() const;
+    void setLiveOutputNodeAudio(bool enabled);
     void setMediaVolume(double volume);
     void setMediaRepeatMode(const QString &mode);
     void setMediaSmoothTransition(bool enabled);
@@ -717,6 +732,7 @@ signals:
     void simulatedOutputCountChanged();
     void debugOptionsChanged();
     void remoteChanged();
+    void liveOutputNodeChanged();
     void blackoutChanged(bool active);
     void integrationsChanged();
     void integrationHistoryChanged();
@@ -801,6 +817,7 @@ private:
     OutputModule m_outputModule;
     UndoCommandModule m_undoCommands;
     LocalApiServer m_remoteServer;
+    LiveOutputNodeClient m_liveOutputNodeClient;
     std::unique_ptr<OutputRoutingCommandModule> m_outputRoutingCommands;
     void refreshScreens();
     void loadSettings();
@@ -914,6 +931,12 @@ private:
     bool m_debugDiagnostics = true;
     bool m_debugLogging = false;
     bool m_remoteEnabled = false;
+    bool m_liveOutputNodeEnabled = false;
+    bool m_liveOutputNodeAudio = true;
+    QString m_liveOutputNodeServer;
+    mutable QString m_liveOutputResolvedMediaKey;
+    mutable QString m_liveOutputResolvedMediaPath;
+    mutable qint64 m_liveOutputResolvedMediaAtMs = 0;
     int m_remotePort = 43120;
     QString m_remoteInterface = QStringLiteral("0.0.0.0");
     bool m_identifyVisible = false;

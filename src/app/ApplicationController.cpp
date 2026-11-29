@@ -402,6 +402,13 @@ ApplicationController::ApplicationController(QObject *parent)
         if (result.accepted) m_remoteServer.broadcastState();
     });
     loadSettings();
+    connect(&m_liveOutputNodeClient, &LiveOutputNodeClient::stateChanged,
+            this, &ApplicationController::liveOutputNodeChanged);
+    const auto nodePassword = m_secretStore
+        ? m_secretStore->retrieve(QStringLiteral("live-output-node/password"))
+        : std::optional<QString>{};
+    m_liveOutputNodeClient.configure(QUrl(m_liveOutputNodeServer),
+        nodePassword.value_or(QString{}), m_liveOutputNodeEnabled);
     refreshScreens();
     if (m_remoteEnabled && (!remotePasswordConfigured() || !restartRemoteServer())) {
         m_remoteEnabled = false;
@@ -736,6 +743,44 @@ QString ApplicationController::remoteQrCode() const
 int ApplicationController::remoteClients() const { return m_remoteServer.clientCount(); }
 int ApplicationController::remoteSessions() const { return m_remoteServer.sessionCount(); }
 QString ApplicationController::remoteError() const { return m_remoteServer.lastError(); }
+bool ApplicationController::liveOutputNodeEnabled() const { return m_liveOutputNodeEnabled; }
+QString ApplicationController::liveOutputNodeServer() const { return m_liveOutputNodeServer; }
+bool ApplicationController::liveOutputNodeConnected() const { return m_liveOutputNodeClient.connected(); }
+QJsonObject ApplicationController::liveOutputNodeSnapshot() const
+{
+    auto snapshot = m_liveOutputNodeClient.snapshot();
+    auto media = snapshot.value(QStringLiteral("media")).toObject();
+    const auto fileName = media.value(QStringLiteral("fileName")).toString();
+    const auto fileSize = media.value(QStringLiteral("fileSize")).toVariant().toLongLong();
+    const auto resolveKey = fileName + QLatin1Char('|') + QString::number(fileSize);
+    const auto nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_liveOutputResolvedMediaKey != resolveKey
+        || (!m_liveOutputResolvedMediaPath.isEmpty()
+            && !QFileInfo::exists(m_liveOutputResolvedMediaPath))
+        || nowMs - m_liveOutputResolvedMediaAtMs >= 5000) {
+        m_liveOutputResolvedMediaKey = resolveKey;
+        m_liveOutputResolvedMediaPath.clear();
+        m_liveOutputResolvedMediaAtMs = nowMs;
+        if (!fileName.isEmpty() && m_mediaRepository) {
+            for (const auto type : {MediaType::Audio, MediaType::Video, MediaType::Image}) {
+                for (const auto &item : m_mediaRepository->items(type)) {
+                    const QFileInfo info(item.path);
+                    if (info.fileName().compare(fileName, Qt::CaseInsensitive) == 0
+                        && info.size() == fileSize && info.isFile()) {
+                        m_liveOutputResolvedMediaPath = info.absoluteFilePath();
+                        break;
+                    }
+                }
+                if (!m_liveOutputResolvedMediaPath.isEmpty()) break;
+            }
+        }
+    }
+    media.insert(QStringLiteral("source"), m_liveOutputResolvedMediaPath.isEmpty()
+        ? QString{} : QUrl::fromLocalFile(m_liveOutputResolvedMediaPath).toString());
+    snapshot.insert(QStringLiteral("media"), media);
+    return snapshot;
+}
+bool ApplicationController::liveOutputNodeAudio() const { return m_liveOutputNodeAudio; }
 bool ApplicationController::blackout() const { return m_outputModule.blackout(); }
 bool ApplicationController::canUndo() const { return m_undoManager.canUndo(); }
 bool ApplicationController::canRedo() const { return m_undoManager.canRedo(); }
@@ -1087,7 +1132,7 @@ QJsonObject ApplicationController::importEventSyncBundle(const QJsonObject &bund
                 .id = slideObject.value(QStringLiteral("id")).toString(),
                 .label = slideObject.value(QStringLiteral("label")).toString(),
                 .text = slideObject.value(QStringLiteral("text")).toString(),
-                .order = presentation.slides.size(),
+                .order = static_cast<int>(presentation.slides.size()),
                 .themeOverride = slideObject.value(QStringLiteral("themeOverride")).toString(),
             };
             if (slide.id.isEmpty() || slide.id.size() > 128 || slide.text.size() > 100000)
@@ -4305,6 +4350,66 @@ void ApplicationController::setRemoteInterface(const QString &interfaceAddress)
     emit remoteChanged();
 }
 
+void ApplicationController::setLiveOutputNodeEnabled(bool enabled)
+{
+    if (m_liveOutputNodeEnabled == enabled) return;
+    const auto password = m_secretStore
+        ? m_secretStore->retrieve(QStringLiteral("live-output-node/password"))
+        : std::optional<QString>{};
+    const QUrl nodeUrl(m_liveOutputNodeServer);
+    if (enabled && (!password.has_value() || password->isEmpty()
+                    || nodeUrl.host().isEmpty()
+                    || (nodeUrl.scheme() != QStringLiteral("http")
+                        && nodeUrl.scheme() != QStringLiteral("https")))) {
+        setStatusMessage(tr("Informe o endereço e guarde a senha do coordenador antes de habilitar este nó."));
+        emit liveOutputNodeChanged();
+        return;
+    }
+    m_liveOutputNodeEnabled = enabled;
+    if (m_settings) m_settings->setValue(QStringLiteral("liveOutputNode/enabled"), enabled);
+    m_liveOutputNodeClient.configure(QUrl(m_liveOutputNodeServer),
+        password.value_or(QString{}), enabled);
+    emit liveOutputNodeChanged();
+}
+
+void ApplicationController::setLiveOutputNodeServer(const QString &server)
+{
+    const auto normalized = server.trimmed();
+    if (m_liveOutputNodeServer == normalized) return;
+    m_liveOutputNodeServer = normalized;
+    if (m_settings) m_settings->setValue(QStringLiteral("liveOutputNode/server"), normalized);
+    const auto password = m_secretStore
+        ? m_secretStore->retrieve(QStringLiteral("live-output-node/password"))
+        : std::optional<QString>{};
+    m_liveOutputNodeClient.configure(QUrl(normalized), password.value_or(QString{}),
+                                     m_liveOutputNodeEnabled);
+    emit liveOutputNodeChanged();
+}
+
+void ApplicationController::setLiveOutputNodeAudio(bool enabled)
+{
+    if (m_liveOutputNodeAudio == enabled) return;
+    m_liveOutputNodeAudio = enabled;
+    if (m_settings) m_settings->setValue(QStringLiteral("liveOutputNode/audio"), enabled);
+    emit liveOutputNodeChanged();
+}
+
+bool ApplicationController::setLiveOutputNodePassword(const QString &password)
+{
+    if (password.size() < 8 || !m_secretStore
+        || !m_secretStore->store(QStringLiteral("live-output-node/password"), password)) {
+        setStatusMessage(tr("Não foi possível guardar a senha do computador coordenador no cofre do sistema."));
+        return false;
+    }
+    m_liveOutputNodeClient.configure(QUrl(m_liveOutputNodeServer), password,
+                                     m_liveOutputNodeEnabled);
+    setStatusMessage(m_secretStore->isPersistent()
+        ? tr("Senha do coordenador guardada no cofre do sistema.")
+        : tr("Senha guardada somente até o HolyScreen ser fechado porque este sistema não disponibiliza um cofre persistente."));
+    emit liveOutputNodeChanged();
+    return true;
+}
+
 bool ApplicationController::setRemotePassword(const QString &password)
 {
     if (password.size() < 8) {
@@ -4338,6 +4443,9 @@ bool ApplicationController::restartRemoteServer()
 
 QJsonObject ApplicationController::remoteState() const
 {
+    const auto currentItem = m_mediaRepository && !m_currentMediaId.isEmpty()
+        ? m_mediaRepository->item(m_currentMediaId) : MediaItem{};
+    const QFileInfo currentMediaInfo(currentItem.path);
     return {
         {QStringLiteral("stateRevision"), static_cast<qint64>(m_commandBus.stateRevision())},
         {QStringLiteral("presentation"), QJsonObject{
@@ -4348,14 +4456,23 @@ QJsonObject ApplicationController::remoteState() const
             {QStringLiteral("slideText"), currentSlideText()},
             {QStringLiteral("nextSlideText"), nextSlideText()},
             {QStringLiteral("visible"), textVisible()},
+            {QStringLiteral("theme"), QJsonObject::fromVariantMap(activeTheme())},
+        }},
+        {QStringLiteral("wallpaper"), QJsonObject{
+            {QStringLiteral("color"), wallpaperColor()},
+            {QStringLiteral("source"), wallpaperSource().toString()},
+            {QStringLiteral("fit"), wallpaperFit()},
         }},
         {QStringLiteral("media"), QJsonObject{
             {QStringLiteral("id"), currentMediaId()},
             {QStringLiteral("title"), currentMediaTitle()},
             {QStringLiteral("type"), currentMediaType()},
+            {QStringLiteral("fileName"), currentMediaInfo.fileName()},
+            {QStringLiteral("fileSize"), currentMediaInfo.size()},
             {QStringLiteral("state"), mediaState()},
             {QStringLiteral("positionMs"), mediaPositionMs()},
             {QStringLiteral("durationMs"), mediaDurationMs()},
+            {QStringLiteral("volume"), mediaVolume()},
             {QStringLiteral("repeatMode"), mediaRepeatMode()},
             {QStringLiteral("playlist"), QJsonArray::fromVariantList(mediaPlaylist())},
         }},
@@ -4655,6 +4772,9 @@ void ApplicationController::loadSettings()
                               1024, 65535);
     m_remoteInterface = m_settings->value(QStringLiteral("remote/interface"),
                                           QStringLiteral("0.0.0.0")).toString();
+    m_liveOutputNodeEnabled = m_settings->value(QStringLiteral("liveOutputNode/enabled"), false).toBool();
+    m_liveOutputNodeServer = m_settings->value(QStringLiteral("liveOutputNode/server")).toString();
+    m_liveOutputNodeAudio = m_settings->value(QStringLiteral("liveOutputNode/audio"), true).toBool();
     const auto credentials = m_settings->value(QStringLiteral("remote/credentials")).toMap();
     if (!credentials.isEmpty() && !m_remoteServer.loadCredentials(credentials)) {
         qWarning() << "remote_credentials_invalid";

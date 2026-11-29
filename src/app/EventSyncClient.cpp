@@ -84,7 +84,7 @@ void EventSyncClient::sendBundle()
 {
     auto destination = m_server;
     destination.setPath(QStringLiteral("/api/v1/sync/events"));
-    destination.setQuery({});
+    destination.setQuery(QString{});
     QNetworkRequest request(destination);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setRawHeader(QByteArrayLiteral("Authorization"),
@@ -130,7 +130,7 @@ void EventSyncClient::finish(bool success, const QString &message)
     if (!m_token.isEmpty()) {
         auto logoutUrl = m_server;
         logoutUrl.setPath(QStringLiteral("/api/v1/session"));
-        logoutUrl.setQuery({});
+        logoutUrl.setQuery(QString{});
         QNetworkRequest request(logoutUrl);
         request.setRawHeader(QByteArrayLiteral("Authorization"),
                              QByteArrayLiteral("Bearer ") + m_token.toUtf8());

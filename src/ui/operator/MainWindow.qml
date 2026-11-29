@@ -66,7 +66,26 @@ ApplicationWindow {
             outputRole: modelData.role
             mediaEnabled: modelData.mediaEnabled
             broadcastProfile: modelData.broadcast
+            liveNodeMode: root.controller.liveOutputNodeEnabled
+            liveSnapshot: root.controller.liveOutputNodeSnapshot
+            liveAudio: root.controller.liveOutputNodeAudio && modelData.identifier === 1
+            audioOutputId: root.controller.audioOutputId
+            audioOutputChoices: root.controller.audioOutputs
         }
+    }
+
+    RemoteOutputView {
+        width: 1
+        height: 1
+        visible: false
+        audioOnly: true
+        playAudio: root.controller.liveOutputNodeEnabled
+                    && root.controller.liveOutputNodeConnected
+                    && root.controller.liveOutputNodeAudio
+                    && root.controller.outputContext.outputWindows.length === 0
+        snapshot: root.controller.liveOutputNodeSnapshot
+        audioOutputId: root.controller.audioOutputId
+        audioOutputChoices: root.controller.audioOutputs
     }
 
     IntegrationsArea {
