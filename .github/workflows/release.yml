@@ -131,16 +131,25 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
 
+      # O diretório de build é saída gerada, não fonte do projeto. O FetchContent
+      # materializa ali a árvore completa de cada dependência, incluindo
+      # ferramentas auxiliares que o HolyScreen nunca compila nem distribui — o
+      # gerador de documentação em npm do libgit2, a porta Java do qrcodegen e
+      # as ligações Go do RtMidi. CVEs nesses manifestos não descrevem risco no
+      # produto. As dependências que realmente entram no binário são fixadas por
+      # checksum SHA-256 no CMakeLists e inventariadas no SBOM da release, que é
+      # o controle correspondente.
       - name: Scan dependencies, configuration and secrets
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
+          skip-dirs: build-quality
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           format: table
-          output: build-quality/trivy-report.txt
+          output: trivy-report.txt
           exit-code: 1
 
       - name: Upload release SBOM
@@ -159,7 +168,7 @@ jobs:
             build-quality/ctest-sanitizers.xml
             build-quality/Testing/Temporary/LastTest.log
             build-quality/codeql-results
-            build-quality/trivy-report.txt
+            trivy-report.txt
           if-no-files-found: warn
 
   package:
@@ -169,6 +178,8 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    env:
+      SCCACHE_GHA_ENABLED: "true"
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -188,14 +199,80 @@ jobs:
           modules: "qthttpserver qtmultimedia qtwebsockets"
           cache: true
 
+      - name: Configure MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Install compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
       - name: Configure
-        run: cmake -S . -B build -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DBUILD_TESTING=OFF
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
       - name: Package
         run: cmake --build build --config Release --target package
+
+      - name: Compiler cache statistics
+        if: always()
+        shell: bash
+        run: |
+          "${SCCACHE_PATH}" --show-stats
+
+      # A 1.0.0 publicou um DMG que o Apple Silicon matava com SIGKILL por
+      # assinatura inválida, e nenhum job percebeu. Este passo abre o pacote
+      # final e reprova a release se o aplicativo dentro dele não for íntegro.
+      - name: Verify the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(build/HolyScreen-*-Darwin.dmg)
+          if [[ "${#images[@]}" -ne 1 ]]; then
+            echo "Esperava exatamente uma imagem de disco, encontrei ${#images[@]}." >&2
+            printf '%s\n' "${images[@]}" >&2
+            exit 1
+          fi
+          image="${images[0]}"
+          mountpoint="$(mktemp -d)"
+          # A imagem embute o contrato de licença (CPACK_RESOURCE_FILE_LICENSE),
+          # e o hdiutil exige aceitá-lo antes de montar: sem terminal a montagem
+          # trava ou é cancelada. O `yes` responde por nós. O -noverify pula a
+          # verificação de checksum do hdiutil, que a release já cobre pelo
+          # SHA256SUMS.
+          # A substituição de processo evita o SIGPIPE que um `yes |` normal
+          # provoca sob `pipefail` quando o hdiutil termina antes.
+          hdiutil attach -nobrowse -readonly -noverify -noautoopen \
+            -mountpoint "$mountpoint" "$image" < <(yes)
+          trap 'hdiutil detach "$mountpoint" >/dev/null 2>&1 || true' EXIT
+
+          app="$mountpoint/HolyScreen.app"
+          test -d "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+
+          broken="$(find "$app" -type l ! -exec test -e {} \; -print | wc -l | tr -d ' ')"
+          if [[ "$broken" != "0" ]]; then
+            echo "O bundle tem $broken link(s) simbólico(s) quebrado(s)." >&2
+            find "$app" -type l ! -exec test -e {} \; -print >&2
+            exit 1
+          fi
+
+          for module in QtCore QtQml QtQuick QtMultimedia; do
+            test -d "$app/Contents/Resources/qml/$module" \
+              || { echo "Módulo QML ausente no pacote: $module" >&2; exit 1; }
+          done
 
       - name: Build self-contained Linux AppImage
         if: runner.os == 'Linux'
@@ -327,7 +404,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -d '' assets < <(find release-assets -maxdepth 1 -type f -print0 | sort -z)
-          if [[ "$GITHUB_REF_NAME" == "v1.0.0" ]]; then
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             title="HolyScreen $GITHUB_REF_NAME"
             release_flags=(--latest)
             edit_flags=(--prerelease=false --latest)
@@ -349,8 +426,7 @@ jobs:
               --verify-tag
           fi
 
-      - name: Download stable assets and verify checksums
-        if: github.ref_name == 'v1.0.0'
+      - name: Download published assets and verify checksums
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

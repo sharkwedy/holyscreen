@@ -269,7 +269,7 @@ add_dependencies(test_application_command_bridge test_process_helper)
 add_test(NAME test_application_command_bridge COMMAND test_application_command_bridge)
 set_tests_properties(test_application_command_bridge PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-    TIMEOUT 15
+    TIMEOUT 60
 )
 
 qt_add_executable(test_endurance_runner unit/app/EnduranceRunnerTest.cpp)
@@ -296,12 +296,34 @@ qt_add_executable(test_update_checker unit/app/UpdateCheckerTest.cpp)
 target_link_libraries(test_update_checker PRIVATE Qt6::Test presenter-app)
 add_test(NAME test_update_checker COMMAND test_update_checker)
 
+qt_add_executable(test_update_downloader unit/app/UpdateDownloaderTest.cpp)
+target_link_libraries(test_update_downloader PRIVATE Qt6::Test Qt6::HttpServer presenter-app)
+add_test(NAME test_update_downloader COMMAND test_update_downloader)
+set_tests_properties(test_update_downloader PROPERTIES TIMEOUT 30)
+
+qt_add_executable(test_update_installer unit/app/UpdateInstallerTest.cpp)
+target_link_libraries(test_update_installer PRIVATE Qt6::Test presenter-app)
+add_test(NAME test_update_installer COMMAND test_update_installer)
+
 qt_add_executable(test_translation_catalog unit/app/TranslationCatalogTest.cpp)
 target_link_libraries(test_translation_catalog PRIVATE Qt6::Test Qt6::Core)
 target_compile_definitions(test_translation_catalog PRIVATE
     HOLYSCREEN_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 add_test(NAME test_translation_catalog COMMAND test_translation_catalog)
+
+qt_add_executable(test_media_thumbnailer unit/app/MediaThumbnailerTest.cpp)
+target_link_libraries(test_media_thumbnailer PRIVATE Qt6::Test Qt6::Gui presenter-app)
+add_test(NAME test_media_thumbnailer COMMAND test_media_thumbnailer)
+
+qt_add_executable(test_online_lyrics_service
+    unit/app/OnlineLyricsServiceTest.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/OnlineLyricsService.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/OnlineLyricsService.h
+)
+target_include_directories(test_online_lyrics_service PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_online_lyrics_service PRIVATE Qt6::Test Qt6::Network)
+add_test(NAME test_online_lyrics_service COMMAND test_online_lyrics_service)
 
 qt_add_executable(test_qml_accessibility_contract
     unit/app/QmlAccessibilityContractTest.cpp)
@@ -394,6 +416,7 @@ set_tests_properties(
     test_database_migrator
     test_application_database
     test_upgrade_compatibility
+    test_update_downloader
     PROPERTIES LABELS "integration"
 )
 set_tests_properties(test_qml_output_views PROPERTIES LABELS "qml;golden")

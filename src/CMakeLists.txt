@@ -270,12 +270,20 @@ add_library(presenter-app
     app/DataRecoveryService.h
     app/AppLogger.cpp
     app/AppLogger.h
+    app/MediaThumbnailer.cpp
+    app/MediaThumbnailer.h
+    app/OnlineLyricsService.cpp
+    app/OnlineLyricsService.h
     app/EnduranceRunner.cpp
     app/EnduranceRunner.h
     app/ProcessMetrics.cpp
     app/ProcessMetrics.h
     app/UpdateChecker.cpp
     app/UpdateChecker.h
+    app/UpdateDownloader.cpp
+    app/UpdateDownloader.h
+    app/UpdateInstaller.cpp
+    app/UpdateInstaller.h
     remote/LocalApiServer.cpp
     remote/LocalApiServer.h
     remote/RemoteAuthManager.cpp
@@ -289,6 +297,7 @@ target_include_directories(presenter-app PRIVATE ${qrcodegen_SOURCE_DIR}/cpp)
 target_link_libraries(presenter-app PUBLIC
     presenter-core presenter-modules presenter-persistence presenter-screens presenter-presentation presenter-library presenter-bible Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::HttpServer Qt6::WebSockets
 )
+target_link_libraries(presenter-app PRIVATE Qt6::Multimedia)
 qt_add_resources(presenter-app "presenter_remote_web"
     PREFIX "/holyscreen/remote"
     BASE remote/web
@@ -308,6 +317,16 @@ qt_add_executable(church-presenter
     MACOSX_BUNDLE
     app/main.cpp
 )
+if(WIN32)
+    # Auxiliar sem Qt: ele roda fora do diretório de instalação enquanto o NSIS
+    # substitui o aplicativo e o reinicia com o token normal do operador.
+    add_executable(holyscreen-update-helper WIN32 app/WinUpdateHelper.cpp)
+    target_compile_definitions(holyscreen-update-helper PRIVATE UNICODE _UNICODE)
+    target_link_libraries(holyscreen-update-helper PRIVATE Bcrypt Shell32)
+    set_target_properties(holyscreen-update-helper PROPERTIES
+        OUTPUT_NAME "holyscreen-update-helper")
+    install(TARGETS holyscreen-update-helper RUNTIME DESTINATION bin)
+endif()
 target_compile_definitions(church-presenter PRIVATE HOLYSCREEN_VERSION="${PROJECT_VERSION}")
 set_target_properties(church-presenter PROPERTIES
     OUTPUT_NAME "holyscreen"
@@ -346,11 +365,15 @@ qt_add_qml_module(presenter-ui
         ui/operator/EventsDialog.qml
         ui/operator/Dashboard.qml
         ui/operator/BiblePanel.qml
+        ui/operator/LyricsPanel.qml
+        ui/operator/ThemeEditorDialog.qml
         ui/operator/LibraryPanel.qml
         ui/operator/PlaylistPanel.qml
         ui/operator/PlayerButton.qml
+        ui/operator/MediaThumbnail.qml
         ui/operator/PlaybackPanel.qml
         ui/operator/MediaLibraryDialog.qml
+        ui/operator/OnlineLyricsDialog.qml
         ui/operator/BibleSettingsFlow.qml
         ui/operator/LiveCommunicationDialog.qml
         ui/operator/MaintenanceDialogs.qml
@@ -358,6 +381,7 @@ qt_add_qml_module(presenter-ui
         ui/operator/OperatorShortcuts.qml
         ui/operator/SettingsDialog.qml
         ui/operator/BibleBrowser.qml
+        ui/operator/BibleComparisonDialog.qml
         ui/operator/QuickBibleSearch.qml
         ui/output/OutputWindow.qml
         ui/output/AudienceView.qml

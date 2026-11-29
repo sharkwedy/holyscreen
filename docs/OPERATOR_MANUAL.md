@@ -156,9 +156,23 @@ least one copy outside the presentation computer.
 ## 10. Updates and shutdown
 
 The update checker reads published releases from the official HolyScreen
-GitHub repository. It only reports the available version and opens its release
-page; it never downloads or installs a package. Verify every downloaded asset
-against `SHA256SUMS` before installation.
+GitHub repository. When a newer version exists, **Download update** fetches the
+package for your system into the downloads folder and verifies the SHA-256
+published in the release before handing it over: a file that does not match is
+discarded, not kept. On Windows, **Install now** rechecks the size and SHA-256,
+starts the official installer silently, closes HolyScreen through its normal
+shutdown path and opens the updated version when installation finishes. Windows
+may still request User Account Control (UAC) confirmation. **Show file** remains
+available if Windows blocks automatic execution.
+
+Nothing is installed without an operator click. Assisted installation is only
+available for the Windows NSIS installer; on macOS and Linux, use **Show file**
+and follow the system procedure for DMG, AppImage or DEB packages. Do not start
+an update during a service.
+
+**Check for updates automatically** runs the query at startup and once a day,
+and only reports. The option starts disabled: without it, HolyScreen does not
+reach the network for this.
 
 Close the operator window normally. HolyScreen then saves layout state, stops
 local services, closes output windows and exits completely. If an operating

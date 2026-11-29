@@ -29,6 +29,11 @@ Rectangle {
         return minutes + ":" + (seconds < 10 ? "0" : "") + seconds
     }
 
+    function playPlaylistItem(item) {
+        if (item && item.id)
+            panel.controller.playMedia(item.id)
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -69,11 +74,12 @@ Rectangle {
             model: panel.controller.mediaPlaylist
             delegate: Rectangle {
                 id: playlistDelegate
+                objectName: "playlistItem-" + playlistDelegate.modelData.id
                 required property var modelData
                 required property int index
                 property real dragDistance: 0
                 width: ListView.view.width
-                height: 48
+                height: 58
                 z: reorderDrag.active ? 10 : 0
                 radius: 4
                 color: reorderDrag.active ? "#40546b"
@@ -83,6 +89,14 @@ Rectangle {
                       : (index % 2 ? "#1d2226" : "transparent")
                 border.color: reorderDrag.active ? panel.accentColor : "transparent"
                 transform: Translate { y: playlistDelegate.dragDistance }
+                MouseArea {
+                    objectName: "playlistDoubleClick-"
+                                + playlistDelegate.modelData.id
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    onDoubleClicked: panel.playPlaylistItem(
+                                         playlistDelegate.modelData)
+                }
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 12
@@ -97,6 +111,17 @@ Rectangle {
                         text: playlistDelegate.index + 1
                         color: panel.textMutedColor
                         Layout.preferredWidth: 24
+                    }
+                    MediaThumbnail {
+                        objectName: "playlistThumbnail-"
+                                    + playlistDelegate.modelData.id
+                        Layout.preferredWidth: 68
+                        Layout.preferredHeight: 40
+                        source: playlistDelegate.modelData.thumbnailSource || ""
+                        mediaType: playlistDelegate.modelData.type || "audio"
+                        mediaPath: playlistDelegate.modelData.path || ""
+                        controller: panel.controller
+                        accentColor: panel.accentColor
                     }
                     Label {
                         Layout.fillWidth: true
@@ -116,16 +141,25 @@ Rectangle {
                         text: "▶"
                         Accessible.name: qsTr("Reproduzir %1").arg(
                                              playlistDelegate.modelData.title)
-                        onClicked: panel.controller.playMedia(
+                        onClicked: panel.playPlaylistItem(
+                                       playlistDelegate.modelData)
+                    }
+                    PlayerButton {
+                        objectName: "removePlaylistItem-"
+                                    + playlistDelegate.modelData.id
+                        implicitWidth: 38
+                        implicitHeight: 36
+                        font.pixelSize: UiScale.px(22)
+                        text: "×"
+                        Accessible.name: qsTr("Remover %1 da playlist").arg(
+                                             playlistDelegate.modelData.title)
+                        ToolTip.visible: hovered
+                        ToolTip.text: Accessible.name
+                        onClicked: panel.controller.removeMedia(
                                        playlistDelegate.modelData.id)
                     }
                 }
                 HoverHandler { id: playlistHover }
-                TapHandler {
-                    acceptedButtons: Qt.LeftButton
-                    onDoubleTapped: panel.controller.playMedia(
-                                        playlistDelegate.modelData.id)
-                }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
                     onTapped: panel.showMediaOptions(playlistDelegate.modelData)

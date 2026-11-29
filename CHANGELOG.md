@@ -5,6 +5,129 @@ Versioning.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-09-01
+
+- Improved large media-library responsiveness with a persistent catalog cache,
+  background folder indexing, a single traversal shared with filesystem
+  watchers, lazy thumbnail cache lookups and per-media-type filtering.
+- Added an explicit magnifier search button and Enter confirmation so expensive
+  local and online searches are no longer restarted on every typed character.
+- Ensured that double-clicking a playlist item starts its playback immediately,
+  with a Qt Quick regression test for the interaction.
+- Added discoverable Bible translation comparison and Bible-history controls;
+  the history view lists previously presented passages and can present them again.
+
+## [1.3.0] - 2026-08-30
+
+- Improved media playback controls: pressing Play after Stop now restarts the
+  playlist from its first item, the timeline shows elapsed and remaining time,
+  changing or muting the volume displays its percentage, and inactive player
+  buttons no longer retain a focus outline after mouse clicks.
+- Added a dedicated lyrics panel in the operator workspace, with direct
+  double-click presentation and quick navigation between lyrics and the Bible.
+- Expanded favorites with media thumbnails and persistent Bible verse
+  favorites that can be presented directly from the top bar.
+- Added independent Bible and lyrics themes with background images, typography,
+  alignment, spacing, margins, outline and shadow settings.
+- Made Bible navigation use the full operator window and added side-by-side
+  comparison of a passage across every imported translation, including direct
+  presentation from the comparison window.
+- Hardened update package verification by rejecting malformed SHA-256 digests
+  before a downloaded installer can be accepted.
+
+## [1.2.1] - 2026-08-29
+
+- Added verified in-app installation for Windows updates. After downloading an
+  official NSIS package, **Install now** rechecks its size and SHA-256, starts
+  the installer silently, closes HolyScreen through its normal shutdown path
+  and relaunches the updated application when installation finishes. **Show
+  file** remains available as a recovery path.
+- Fixed a Windows FFmpeg crash while generating media thumbnails by deferring
+  player teardown until the frame and metadata callbacks have returned.
+
+## [1.2.0] - 2026-08-28
+
+- Added online lyrics search to the existing Library workflow. Saved local
+  songs remain first and LRCLIB results appear below them after a debounced
+  search, with direct background saving that does not change the current
+  presentation.
+- Added a dedicated online lyrics editor for reviewing title, artist and lyrics
+  before saving. Lyrics with common section markers are preserved, while plain
+  results are split into presentation-ready verses automatically.
+- Added an optional Vagalume fallback when LRCLIB has no usable result. Its API
+  key is kept in the operating system secret store, and provider requests use
+  HTTPS, timeouts, response-size limits, rate-limit reporting and a short-lived
+  cache. No lyrics website scraping is used.
+- Rejected non-finite interface-scale and numeric profile values so malformed
+  imported configuration cannot propagate `NaN` or infinity into the QML UI.
+
+## [1.1.1] - 2026-08-25
+
+- Added an accessible remove button to every media playlist row, with a visible
+  × icon, localized tooltip and direct removal through the existing undoable
+  playlist command.
+- Added cached content thumbnails to the playlist and folder library: images
+  render directly, videos use an asynchronously decoded frame, and audio/video
+  artwork is used when embedded in the file.
+
+## [1.1.0] - 2026-08-24
+
+- Added downloading of the update package from inside the application. The
+  checker already selected the platform asset and read the SHA-256 that GitHub
+  publishes, but discarded both; the release is now carried whole, the package
+  is streamed to the downloads folder and only handed over after its digest and
+  size match. A package that does not match is deleted rather than offered.
+- Added an opt-in automatic update check that runs at startup and once a day,
+  and only reports. Nothing is downloaded or installed without an explicit
+  click, so a service is never interrupted by an update. The preference is off
+  by default, keeping the application offline unless the operator asks
+  otherwise.
+
+## [1.0.2] - 2026-08-24
+
+- Fixed a startup crash on macOS machines where CoreMIDI is unavailable. RtMidi
+  6.0.0 declares both `getCoreMidiClientSingleton` overloads `throw()` yet calls
+  an error handler that throws, so a failing `MIDIClientCreate` terminated the
+  process with SIGABRT before any caller could react — the existing handling in
+  `RtMidiTransport` never got the chance to run. The pinned dependency is now
+  patched to drop that specification, and an unavailable MIDI backend degrades
+  to a message instead of killing the application.
+- Removed the development artifacts that the bundled dependencies were shipping
+  inside every package. libgit2 and RtMidi declare unconditional install rules,
+  so their headers, static libraries and CMake package files were landing next
+  to the application: the macOS disk image opened onto `include`, `lib` and
+  `share` folders alongside the app. The dependencies are now declared with
+  `EXCLUDE_FROM_ALL`, which drops those rules without affecting the build.
+- Moved the third-party notices into the macOS bundle, so the disk image now
+  contains only the application and the Applications shortcut. The conventional
+  `share/doc` path is kept on Windows and Linux.
+
+## [1.0.1] - 2026-08-24
+
+Corrective release. The 1.0.0 macOS disk image could not run at all.
+
+- Fixed the macOS bundle signature. The linker signs the bundle ad hoc and Qt
+  deployment then copies frameworks and plugins into it, so the signature no
+  longer covered the bundle's resources. Gatekeeper reported the app as damaged
+  and, on Apple Silicon, the kernel killed it with `SIGKILL (Code Signature
+  Invalid)` before the first frame. Installation now re-signs the bundle ad hoc
+  and verifies it, failing the package instead of publishing an app that cannot
+  start. This is not Developer ID signing or notarization: downloaded copies
+  still have to be authorized explicitly.
+- Materialized the broken `qmldir` symlinks that Homebrew's Qt leaves inside the
+  bundle, which the new signature verification would otherwise turn into a hard
+  packaging failure on developer machines. No effect on the official Qt used by
+  the release runners.
+- Added a release gate that mounts the produced disk image and rejects it unless
+  the bundle signature verifies, no symlink inside it is broken and the QtCore,
+  QtQml, QtQuick and QtMultimedia QML modules are present. Verified against the
+  broken 1.0.0 image, which it refuses.
+- Reduced release packaging time by using Ninja and the GitHub Actions-backed
+  sccache configuration already used by the main CI build on every platform.
+- Published stable semantic-version tags as stable GitHub releases instead of
+  restricting stable release handling to `v1.0.0`, and verified checksums for
+  every published release.
+
 ## [1.0.0] - 2026-08-24
 
 First stable release. HolyScreen presents text, Bible passages, images, audio
@@ -25,6 +148,10 @@ release. The procedure and evidence form for every deferred gate is in
   engine tests declared it first and read destroyed objects; the lifetime
   contract is now documented on `registerAdapter` and on the member ordering
   that enforces it.
+- Scoped the release Trivy scan to the repository instead of the build
+  directory, where FetchContent materializes auxiliary tooling that HolyScreen
+  never compiles or ships. The dependencies that reach the binary stay pinned by
+  SHA-256 checksum and inventoried in the release SBOM.
 - Scoped a UndefinedBehaviorSanitizer ignore entry to the misaligned loads in
   libgit2's bundled sha1dc, so third-party design choices no longer fail the
   release while every other undefined behaviour, including in dependencies,
@@ -307,7 +434,16 @@ release. The procedure and evidence form for every deferred gate is in
 
 - Added the initial cross-platform preview and automated release packaging.
 
-[Unreleased]: https://github.com/sharkwedy/holyscreen/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/sharkwedy/holyscreen/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/sharkwedy/holyscreen/releases/tag/v1.2.0
+[1.1.1]: https://github.com/sharkwedy/holyscreen/releases/tag/v1.1.1
+[1.1.0]: https://github.com/sharkwedy/holyscreen/releases/tag/v1.1.0
+[1.0.2]: https://github.com/sharkwedy/holyscreen/releases/tag/v1.0.2
+[1.0.1]: https://github.com/sharkwedy/holyscreen/releases/tag/v1.0.1
+[1.0.0]: https://github.com/sharkwedy/holyscreen/releases/tag/v1.0.0
+[0.14.0]: https://github.com/sharkwedy/holyscreen/releases/tag/v0.14.0
+[0.13.0]: https://github.com/sharkwedy/holyscreen/releases/tag/v0.13.0
+[0.12.0]: https://github.com/sharkwedy/holyscreen/releases/tag/v0.12.0
 [0.11.0]: https://github.com/sharkwedy/holyscreen/releases/tag/v0.11.0
 [0.10.3]: https://github.com/sharkwedy/holyscreen/releases/tag/v0.10.3
 [0.10.2]: https://github.com/sharkwedy/holyscreen/releases/tag/v0.10.2
