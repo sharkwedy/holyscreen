@@ -1,4 +1,5 @@
 #include "library/EventRepository.h"
+#include "library/PresentationRepository.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QSqlDatabase>
@@ -16,13 +17,21 @@ QString EventRepository::saveEvent(Event e){if(m_connectionName.isEmpty()&&!open
 bool EventRepository::removeEvent(const QString&id){QSqlQuery q(QSqlDatabase::database(m_connectionName,false));q.prepare("DELETE FROM events WHERE id=:id");q.bindValue(":id",id);return q.exec()&&q.numRowsAffected()==1;}
 QVector<PlaylistItem> EventRepository::items(const QString&e)const{QVector<PlaylistItem>r;QSqlQuery q(QSqlDatabase::database(m_connectionName,false));q.prepare("SELECT id,item_type,reference_id,title,duration_ms,position FROM playlist_items WHERE event_id=:id ORDER BY position,id");q.bindValue(":id",e);if(q.exec())while(q.next())r.append({q.value(0).toString(),static_cast<PlaylistItemType>(q.value(1).toInt()),q.value(2).toString(),q.value(3).toString(),q.value(4).toLongLong(),q.value(5).toInt()});return r;}
 bool EventRepository::addItem(const QString&e,PlaylistItem i){if(event(e).id.isEmpty()||i.referenceId.isEmpty())return false;if(i.id.isEmpty())i.id=QUuid::createUuid().toString(QUuid::WithoutBraces);if(i.title.isNull())i.title="";QSqlQuery p(QSqlDatabase::database(m_connectionName,false));p.prepare("SELECT COALESCE(MAX(position),-1)+1 FROM playlist_items WHERE event_id=:id");p.bindValue(":id",e);if(!p.exec()||!p.next())return false;QSqlQuery q(QSqlDatabase::database(m_connectionName,false));q.prepare("INSERT INTO playlist_items VALUES(:id,:event,:type,:ref,:title,:duration,:position)");q.bindValue(":id",i.id);q.bindValue(":event",e);q.bindValue(":type",static_cast<int>(i.type));q.bindValue(":ref",i.referenceId);q.bindValue(":title",i.title);q.bindValue(":duration",i.durationMs);q.bindValue(":position",p.value(0));return q.exec();}
-bool EventRepository::replaceEventForSync(const Event &event, const QVector<PlaylistItem> &items)
+bool EventRepository::replaceEventForSync(const Event &event, const QVector<PlaylistItem> &items,
+                                          const QVector<Presentation> &presentations)
 {
     if (m_connectionName.isEmpty() && !open()) return false;
     if (event.id.trimmed().isEmpty() || event.title.trimmed().isEmpty()
         || items.size() > 500) return false;
     auto database = QSqlDatabase::database(m_connectionName, false);
     if (!database.transaction()) return false;
+    // The bundle is one unit: presentations and event use this connection.
+    for (const auto &presentation : presentations) {
+        if (PresentationRepository::saveInTransaction(presentation, database).isEmpty()) {
+            database.rollback();
+            return false;
+        }
+    }
     QSqlQuery query(database);
     query.prepare(QStringLiteral(
         "INSERT INTO events(id,title,scheduled_at) VALUES(:id,:title,:at) "
@@ -55,7 +64,9 @@ bool EventRepository::replaceEventForSync(const Event &event, const QVector<Play
         query.bindValue(QStringLiteral(":position"), index);
         if (!query.exec()) { database.rollback(); return false; }
     }
-    return database.commit();
+    if (database.commit()) return true;
+    database.rollback();
+    return false;
 }
 bool EventRepository::removeItem(const QString&id){QSqlQuery get(QSqlDatabase::database(m_connectionName,false));get.prepare("SELECT event_id FROM playlist_items WHERE id=:id");get.bindValue(":id",id);if(!get.exec()||!get.next())return false;const auto e=get.value(0).toString();QSqlQuery q(QSqlDatabase::database(m_connectionName,false));q.prepare("DELETE FROM playlist_items WHERE id=:id");q.bindValue(":id",id);return q.exec()&&normalize(e);}
 bool EventRepository::moveItem(const QString&id,int index){QSqlQuery get(QSqlDatabase::database(m_connectionName,false));get.prepare("SELECT event_id FROM playlist_items WHERE id=:id");get.bindValue(":id",id);if(!get.exec()||!get.next())return false;const auto e=get.value(0).toString();auto list=items(e);auto it=std::find_if(list.begin(),list.end(),[&](const auto&i){return i.id==id;});if(it==list.end())return false;auto value=*it;list.erase(it);index=std::clamp(index,0,static_cast<int>(list.size()));list.insert(index,value);auto db=QSqlDatabase::database(m_connectionName,false);if(!db.transaction())return false;QSqlQuery q(db);q.prepare("UPDATE playlist_items SET position=:p WHERE id=:id");for(int n=0;n<list.size();++n){q.bindValue(":p",n);q.bindValue(":id",list[n].id);if(!q.exec()){db.rollback();return false;}}return db.commit();}

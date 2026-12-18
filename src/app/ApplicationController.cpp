@@ -1226,10 +1226,8 @@ QJsonObject ApplicationController::importEventSyncBundle(const QJsonObject &bund
         items.append(std::move(item));
     }
 
-    for (const auto &presentation : presentations) {
-        if (m_presentationRepository->save(presentation).isEmpty())
-            return fail(tr("Não foi possível salvar uma apresentação recebida."));
-    }
+    if (!m_eventRepository->replaceEventForSync(event, items, presentations))
+        return fail(tr("Não foi possível salvar o culto recebido."));
     int unresolvedPresentations = 0;
     for (const auto &item : items) {
         if ((item.type == PlaylistItemType::Song || item.type == PlaylistItemType::Text)
@@ -1237,8 +1235,6 @@ QJsonObject ApplicationController::importEventSyncBundle(const QJsonObject &bund
             ++unresolvedPresentations;
         }
     }
-    if (!m_eventRepository->replaceEventForSync(event, items))
-        return fail(tr("Não foi possível salvar o culto recebido."));
     refreshTextPresentations();
     refreshSongs();
     refreshEvents();

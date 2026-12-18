@@ -3,6 +3,7 @@
 #include "presentation/PresentationTypes.h"
 
 #include <QString>
+#include <QSqlDatabase>
 
 namespace churchpresenter {
 
@@ -17,6 +18,9 @@ public:
     bool remove(const QString &id);
 
 private:
+    friend class EventRepository;
+    // Caller owns the transaction; this helper never begins, commits or rolls back.
+    static QString saveInTransaction(Presentation item, const QSqlDatabase &database);
     QString m_databasePath;
     QString m_connectionName;
 };
