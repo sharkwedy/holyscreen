@@ -430,3 +430,7 @@ set_tests_properties(test_endurance_runner PROPERTIES LABELS "e2e;endurance")
 qt_add_executable(test_live_output_node_client unit/remote/LiveOutputNodeClientTest.cpp)
 target_link_libraries(test_live_output_node_client PRIVATE Qt6::Test Qt6::Network presenter-app)
 add_test(NAME test_live_output_node_client COMMAND test_live_output_node_client)
+
+qt_add_executable(test_event_sync_client unit/remote/EventSyncClientTest.cpp)
+target_link_libraries(test_event_sync_client PRIVATE Qt6::Test presenter-app)
+add_test(NAME test_event_sync_client COMMAND test_event_sync_client)

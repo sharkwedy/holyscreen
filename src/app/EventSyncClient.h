@@ -26,6 +26,7 @@ signals:
     void finished(bool success, const QString &message);
 
 private:
+    friend class EventSyncClientTest; // deterministic timeout regression
     void sendBundle();
     void finish(bool success, const QString &message);
     QNetworkAccessManager m_network;

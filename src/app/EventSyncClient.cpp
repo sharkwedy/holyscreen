@@ -13,7 +13,7 @@ EventSyncClient::EventSyncClient(QObject *parent) : QObject(parent)
     m_timeout.setSingleShot(true);
     m_timeout.setInterval(30000);
     connect(&m_timeout, &QTimer::timeout, this, [this] {
-        if (m_reply) m_reply->abort();
+        // finish detaches the old reply before aborting; abort may emit finished synchronously.
         finish(false, tr("A sincronização expirou. Confira o endereço e a conexão."));
     });
 }
@@ -51,9 +51,10 @@ bool EventSyncClient::sendEvent(const QUrl &server, const QString &password,
                              .toJson(QJsonDocument::Compact);
     m_reply = m_network.post(request, payload);
     m_timeout.start();
-    connect(m_reply, &QNetworkReply::finished, this, [this] {
-        if (!m_reply || !m_busy) return;
-        const auto reply = m_reply;
+    const auto expectedReply = m_reply;
+    connect(m_reply, &QNetworkReply::finished, this, [this, expectedReply] {
+        if (!expectedReply || m_reply != expectedReply || !m_busy) return;
+        const auto reply = expectedReply;
         m_reply = nullptr;
         m_timeout.stop();
         const auto body = reply->readAll();
@@ -93,9 +94,10 @@ void EventSyncClient::sendBundle()
     m_reply = m_network.post(request,
         QJsonDocument(m_bundle).toJson(QJsonDocument::Compact));
     m_timeout.start();
-    connect(m_reply, &QNetworkReply::finished, this, [this] {
-        if (!m_reply || !m_busy) return;
-        const auto reply = m_reply;
+    const auto expectedReply = m_reply;
+    connect(m_reply, &QNetworkReply::finished, this, [this, expectedReply] {
+        if (!expectedReply || m_reply != expectedReply || !m_busy) return;
+        const auto reply = expectedReply;
         m_reply = nullptr;
         m_timeout.stop();
         const auto body = reply->readAll();
@@ -120,10 +122,12 @@ void EventSyncClient::sendBundle()
 
 void EventSyncClient::finish(bool success, const QString &message)
 {
+    if (!m_busy) return;
     m_timeout.stop();
     const auto reply = m_reply;
     m_reply = nullptr;
     if (reply) {
+        disconnect(reply, nullptr, this, nullptr);
         reply->abort();
         reply->deleteLater();
     }
@@ -140,7 +144,6 @@ void EventSyncClient::finish(bool success, const QString &message)
     m_password.clear();
     m_token.clear();
     m_bundle = {};
-    if (!m_busy) return;
     m_busy = false;
     emit busyChanged();
     emit finished(success, message);
