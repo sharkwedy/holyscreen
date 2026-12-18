@@ -37,6 +37,7 @@ private:
     QString m_password;
     QString m_token;
     QJsonObject m_snapshot;
+    quint64 m_generation = 0;
     bool m_enabled = false;
     bool m_connected = false;
 };

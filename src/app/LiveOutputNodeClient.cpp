@@ -27,9 +27,17 @@ void LiveOutputNodeClient::configure(const QUrl &server, const QString &password
             || normalized.scheme() == QStringLiteral("https"));
     const bool shouldEnable = enabled && valid && !password.isEmpty();
     if (m_server == normalized && m_password == password && m_enabled == shouldEnable) return;
+    ++m_generation;
     m_pollTimer.stop();
-    if (m_reply) m_reply->abort();
+    // abort() may emit finished synchronously. Detach before cancelling so
+    // the old reply cannot schedule work for the new coordinator.
+    auto *previous = m_reply.data();
     m_reply = nullptr;
+    if (previous) {
+        disconnect(previous, nullptr, this, nullptr);
+        previous->abort();
+        previous->deleteLater();
+    }
     m_server = normalized;
     m_password = password;
     m_token.clear();
@@ -41,7 +49,7 @@ void LiveOutputNodeClient::configure(const QUrl &server, const QString &password
 
 void LiveOutputNodeClient::login()
 {
-    if (!m_enabled || m_reply) return;
+    if (!m_enabled || !m_token.isEmpty() || m_reply) return;
     auto endpoint = m_server;
     endpoint.setPath(QStringLiteral("/api/v1/session"));
     QNetworkRequest request(endpoint);
@@ -49,10 +57,16 @@ void LiveOutputNodeClient::login()
     request.setTransferTimeout(5000);
     m_reply = m_network.post(request, QJsonDocument(QJsonObject{
         {QStringLiteral("password"), m_password}}).toJson(QJsonDocument::Compact));
-    connect(m_reply, &QNetworkReply::finished, this, [this] {
-        const auto reply = m_reply;
-        m_reply = nullptr;
+    const QPointer<QNetworkReply> tracked = m_reply;
+    const auto generation = m_generation;
+    connect(tracked.data(), &QNetworkReply::finished, this, [this, tracked, generation] {
+        auto *reply = tracked.data();
         if (!reply) return;
+        if (generation != m_generation || m_reply != reply) {
+            reply->deleteLater();
+            return;
+        }
+        m_reply = nullptr;
         const auto body = reply->readAll();
         const auto ok = reply->error() == QNetworkReply::NoError;
         reply->deleteLater();
@@ -62,7 +76,9 @@ void LiveOutputNodeClient::login()
             ? doc.object().value(QStringLiteral("token")).toString() : QString{};
         if (m_token.isEmpty()) {
             setDisconnected();
-            QTimer::singleShot(3000, this, &LiveOutputNodeClient::login);
+            QTimer::singleShot(3000, this, [this, generation] {
+                if (generation == m_generation) login();
+            });
             return;
         }
         m_pollTimer.start();
@@ -80,16 +96,23 @@ void LiveOutputNodeClient::poll()
                          QByteArrayLiteral("Bearer ") + m_token.toUtf8());
     request.setTransferTimeout(4000);
     m_reply = m_network.get(request);
-    connect(m_reply, &QNetworkReply::finished, this, [this] {
-        const auto reply = m_reply;
-        m_reply = nullptr;
+    const QPointer<QNetworkReply> tracked = m_reply;
+    const auto generation = m_generation;
+    connect(tracked.data(), &QNetworkReply::finished, this, [this, tracked, generation] {
+        auto *reply = tracked.data();
         if (!reply) return;
+        if (generation != m_generation || m_reply != reply) {
+            reply->deleteLater();
+            return;
+        }
+        m_reply = nullptr;
         const auto body = reply->readAll();
         const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto ok = reply->error() == QNetworkReply::NoError;
         reply->deleteLater();
         if (!ok) {
             setDisconnected();
+            if (generation != m_generation) return;
             if (status == 401) {
                 m_token.clear();
                 m_pollTimer.stop();
