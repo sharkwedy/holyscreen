@@ -16,6 +16,8 @@ public:
     int logins = 0;
     int bundles = 0;
     int logouts = 0;
+    QUrl redirect;
+    int redirectPhase = -1;
     SyncEndpoint()
     {
         connect(this, &QTcpServer::newConnection, this, [this] {
@@ -40,6 +42,16 @@ public:
                     if ((login && holdLogin) || (bundle && holdBundle)) return;
                     const QByteArray response = login ? QByteArrayLiteral("{\"token\":\"fixture\"}")
                         : QByteArrayLiteral("{\"accepted\":true,\"message\":\"fixture accepted\"}");
+                    const int phase = login ? 0 : bundle ? 1 : 2;
+                    if (redirectPhase == phase && redirect.isValid()) {
+                        QUrl location = redirect;
+                        location.setPath(login || !bundle ? QStringLiteral("/api/v1/session") : QStringLiteral("/api/v1/sync/events"));
+                        socket->write("HTTP/1.1 307 Temporary Redirect\r\nLocation: " + location.toEncoded()
+                            + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                            + QByteArray::number(response.size()) + "\r\n\r\n" + response);
+                        socket->disconnectFromHost();
+                        return;
+                    }
                     socket->write(QByteArrayLiteral("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ")
                         + QByteArray::number(response.size()) + "\r\n\r\n" + response);
                     socket->disconnectFromHost();
@@ -54,6 +66,33 @@ public:
 class EventSyncClientTest : public QObject {
     Q_OBJECT
 private slots:
+    void neverRedirectCredentialsOrBundle_data()
+    {
+        QTest::addColumn<int>("phase");
+        QTest::newRow("login") << 0;
+        QTest::newRow("bundle") << 1;
+        QTest::newRow("logout") << 2;
+    }
+    void neverRedirectCredentialsOrBundle()
+    {
+        QFETCH(int, phase);
+        SyncEndpoint expected, unexpected;
+        QVERIFY(expected.listen(QHostAddress::LocalHost));
+        QVERIFY(unexpected.listen(QHostAddress::LocalHost));
+        expected.redirect = unexpected.url();
+        expected.redirectPhase = phase;
+        EventSyncClient client;
+        QSignalSpy finished(&client, &EventSyncClient::finished);
+        QVERIFY(client.sendEvent(expected.url(), QStringLiteral("synthetic-fixture"), QJsonObject{{QStringLiteral("fixture"), 1}}));
+        QTRY_COMPARE(finished.count(), 1);
+        QTest::qWait(300);
+        // Both the redirected request and a misleading 307 JSON body are forbidden.
+        QCOMPARE(unexpected.logins + unexpected.bundles + unexpected.logouts, 0);
+        QCOMPARE(finished.at(0).at(0).toBool(), phase == 2);
+        QCOMPARE(expected.bundles, phase == 0 ? 0 : 1);
+        QCOMPARE(expected.logouts, phase == 0 ? 0 : 1);
+        QVERIFY(!client.busy());
+    }
     void timeoutCanRestart_data()
     {
         QTest::addColumn<bool>("atBundle");

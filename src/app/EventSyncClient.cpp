@@ -45,6 +45,8 @@ bool EventSyncClient::sendEvent(const QUrl &server, const QString &password,
     emit busyChanged();
 
     QNetworkRequest request(m_server.resolved(QUrl(QStringLiteral("/api/v1/session"))));
+    // The user chose this coordinator, not a redirect destination.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setTransferTimeout(30000);
     const auto payload = QJsonDocument(QJsonObject{{QStringLiteral("password"), m_password}})
@@ -59,8 +61,9 @@ bool EventSyncClient::sendEvent(const QUrl &server, const QString &password,
         m_timeout.stop();
         const auto body = reply->readAll();
         const auto networkError = reply->error();
+        const auto statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
-        if (networkError != QNetworkReply::NoError) {
+        if (networkError != QNetworkReply::NoError || statusCode < 200 || statusCode >= 300) {
             finish(false, tr("Não foi possível conectar ao computador de destino. Confira o servidor remoto e a rede local."));
             return;
         }
@@ -87,6 +90,7 @@ void EventSyncClient::sendBundle()
     destination.setPath(QStringLiteral("/api/v1/sync/events"));
     destination.setQuery(QString{});
     QNetworkRequest request(destination);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setRawHeader(QByteArrayLiteral("Authorization"),
                          QByteArrayLiteral("Bearer ") + m_token.toUtf8());
@@ -102,8 +106,9 @@ void EventSyncClient::sendBundle()
         m_timeout.stop();
         const auto body = reply->readAll();
         const auto networkError = reply->error();
+        const auto statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
-        if (networkError != QNetworkReply::NoError) {
+        if (networkError != QNetworkReply::NoError || statusCode < 200 || statusCode >= 300) {
             finish(false, tr("A transferência falhou. Confira se o destino aceita sincronização de cultos."));
             return;
         }
@@ -136,6 +141,7 @@ void EventSyncClient::finish(bool success, const QString &message)
         logoutUrl.setPath(QStringLiteral("/api/v1/session"));
         logoutUrl.setQuery(QString{});
         QNetworkRequest request(logoutUrl);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         request.setRawHeader(QByteArrayLiteral("Authorization"),
                              QByteArrayLiteral("Bearer ") + m_token.toUtf8());
         const auto logoutReply = m_network.deleteResource(request);

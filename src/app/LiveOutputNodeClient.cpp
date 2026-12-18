@@ -53,6 +53,8 @@ void LiveOutputNodeClient::login()
     auto endpoint = m_server;
     endpoint.setPath(QStringLiteral("/api/v1/session"));
     QNetworkRequest request(endpoint);
+    // Never forward credentials or state requests to a different URL.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setTransferTimeout(5000);
     m_reply = m_network.post(request, QJsonDocument(QJsonObject{
@@ -68,7 +70,8 @@ void LiveOutputNodeClient::login()
         }
         m_reply = nullptr;
         const auto body = reply->readAll();
-        const auto ok = reply->error() == QNetworkReply::NoError;
+        const auto statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto ok = reply->error() == QNetworkReply::NoError && statusCode >= 200 && statusCode < 300;
         reply->deleteLater();
         QJsonParseError error;
         const auto doc = QJsonDocument::fromJson(body, &error);
@@ -92,6 +95,8 @@ void LiveOutputNodeClient::poll()
     auto endpoint = m_server;
     endpoint.setPath(QStringLiteral("/api/v1/state"));
     QNetworkRequest request(endpoint);
+    // Never forward credentials or state requests to a different URL.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setRawHeader(QByteArrayLiteral("Authorization"),
                          QByteArrayLiteral("Bearer ") + m_token.toUtf8());
     request.setTransferTimeout(4000);
@@ -108,7 +113,7 @@ void LiveOutputNodeClient::poll()
         m_reply = nullptr;
         const auto body = reply->readAll();
         const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const auto ok = reply->error() == QNetworkReply::NoError;
+        const auto ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
         reply->deleteLater();
         if (!ok) {
             setDisconnected();

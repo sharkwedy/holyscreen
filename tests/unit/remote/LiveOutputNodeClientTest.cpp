@@ -16,6 +16,9 @@ public:
     bool rejectLogin = false;
     bool holdLogin = false;
     bool rejectNextPoll = false;
+    QUrl redirect;
+    bool redirectLogin = false;
+    bool redirectPoll = false;
 
     explicit LoopbackEndpoint(QObject *parent = nullptr) : QTcpServer(parent)
     {
@@ -45,6 +48,15 @@ public:
                     const QByteArray response = login
                         ? (rejectLogin ? QByteArrayLiteral("{}") : QByteArrayLiteral("{\"token\":\"fixture-token\"}"))
                         : QByteArrayLiteral("{\"stateRevision\":1}");
+                    if (redirect.isValid() && ((login && redirectLogin) || (poll && redirectPoll))) {
+                        QUrl location = redirect;
+                        location.setPath(login ? QStringLiteral("/api/v1/session") : QStringLiteral("/api/v1/state"));
+                        socket->write("HTTP/1.1 307 Temporary Redirect\r\nLocation: " + location.toEncoded()
+                            + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                            + QByteArray::number(response.size()) + "\r\n\r\n" + response);
+                        socket->disconnectFromHost();
+                        return;
+                    }
                     socket->write((expired ? QByteArrayLiteral("HTTP/1.1 401 Unauthorized\r\n") : QByteArrayLiteral("HTTP/1.1 200 OK\r\n"))
                         + QByteArrayLiteral("Content-Type: application/json\r\nConnection: close\r\nContent-Length: ")
                         + QByteArray::number(response.size()) + "\r\n\r\n" + response);
@@ -63,6 +75,31 @@ public:
 class LiveOutputNodeClientTest : public QObject {
     Q_OBJECT
 private slots:
+    void neverRedirectLoginOrPoll_data()
+    {
+        QTest::addColumn<bool>("atLogin");
+        QTest::newRow("login") << true;
+        QTest::newRow("poll") << false;
+    }
+    void neverRedirectLoginOrPoll()
+    {
+        QFETCH(bool, atLogin);
+        LoopbackEndpoint expected, unexpected;
+        QVERIFY(expected.listen(QHostAddress::LocalHost));
+        QVERIFY(unexpected.listen(QHostAddress::LocalHost));
+        expected.redirect = unexpected.url();
+        expected.redirectLogin = atLogin;
+        expected.redirectPoll = !atLogin;
+        LiveOutputNodeClient client;
+        client.configure(expected.url(), QStringLiteral("synthetic-fixture"), true);
+        QTRY_COMPARE(expected.logins, 1);
+        if (!atLogin) QTRY_VERIFY(expected.polls > 0);
+        QTest::qWait(700);
+        QCOMPARE(unexpected.logins + unexpected.polls, 0);
+        QVERIFY(!client.connected());
+        QVERIFY(client.snapshot().isEmpty());
+        client.configure(expected.url(), QStringLiteral("synthetic-fixture"), false);
+    }
     void failedOldLoginDoesNotRetryNewCoordinator()
     {
         LoopbackEndpoint oldServer, newServer;
