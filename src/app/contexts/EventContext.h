@@ -1,6 +1,9 @@
 #pragma once
 
+#include "app/EventSyncClient.h"
+
 #include <QObject>
+#include <QJsonObject>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -16,6 +19,9 @@ class EventContext final : public QObject {
     Q_PROPERTY(qint64 eventDurationMs READ eventDurationMs NOTIFY eventItemsChanged)
     Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
     Q_PROPERTY(QVariantMap historyReport READ historyReport NOTIFY historyChanged)
+    Q_PROPERTY(bool syncInProgress READ syncInProgress NOTIFY syncChanged)
+    Q_PROPERTY(QString syncStatus READ syncStatus NOTIFY syncChanged)
+    Q_PROPERTY(bool syncSucceeded READ syncSucceeded NOTIFY syncChanged)
 
 public:
     explicit EventContext(ApplicationController &controller, QObject *parent = nullptr);
@@ -26,6 +32,9 @@ public:
     [[nodiscard]] qint64 eventDurationMs() const;
     [[nodiscard]] QVariantList history() const;
     [[nodiscard]] QVariantMap historyReport() const;
+    [[nodiscard]] bool syncInProgress() const;
+    [[nodiscard]] QString syncStatus() const;
+    [[nodiscard]] bool syncSucceeded() const;
 
     Q_INVOKABLE QString createEvent(const QString &title, const QString &scheduledAt);
     Q_INVOKABLE void selectEvent(const QString &id);
@@ -36,15 +45,20 @@ public:
     Q_INVOKABLE void moveEventItem(const QString &id, int newIndex);
     Q_INVOKABLE void executeEventItem(const QString &id);
     Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE bool syncCurrentEventTo(const QString &serverUrl, const QString &password);
 
 signals:
     void eventsChanged();
     void currentEventChanged();
     void eventItemsChanged();
     void historyChanged();
+    void syncChanged();
 
 private:
     ApplicationController &m_controller;
+    EventSyncClient m_syncClient;
+    QString m_syncStatus;
+    bool m_syncSucceeded = false;
 };
 
 } // namespace churchpresenter

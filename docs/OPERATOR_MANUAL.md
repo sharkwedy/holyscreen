@@ -117,6 +117,25 @@ Events organize a service order. Selecting an event does not present an item;
 executing an event item does. History records accepted operational actions for
 recovery and review.
 
+To send a service to another computer, enable **Settings → Remote** on the
+destination, connect both computers to the same local network, and choose
+**Sync** on the event. Enter the destination address and remote password. A
+service with the same ID is replaced. Songs and text presentations are sent;
+media must already exist in the destination library and is matched by file name
+and size. Bible references are kept without copying translation text. Sync
+requires the local network, while each computer remains usable offline.
+
+To use multiple computers as synchronized outputs, enable **Remote** on the
+coordinator and set its password. On each output computer, open **Settings →
+Remote → Output on another computer**, enter the coordinator URL and password,
+save the password, then enable **Use this computer as an output node**. Configure
+the displays and audio output locally on each computer. Every configured display
+follows the presentation; audio can be enabled or disabled per node and uses
+that computer's selected audio device. A computer with no display can act as an
+audio-only node. Import the same media file into each node's local library; files
+are matched by name and size. Live synchronization runs on the local network and
+reconnects after a connection loss.
+
 The Live communication panel controls the audience message, central alert,
 lower third, countdown and stopwatch. Stage communication appears only on
 outputs assigned to Stage. Clear temporary overlays when their purpose is

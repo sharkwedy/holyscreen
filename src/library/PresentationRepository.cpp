@@ -64,18 +64,26 @@ Presentation PresentationRepository::presentation(const QString &id) const
 QString PresentationRepository::save(Presentation item)
 {
     if (m_connectionName.isEmpty() && !open()) return {};
+    auto database = QSqlDatabase::database(m_connectionName, false);
+    if (!database.transaction()) return {};
+    const auto id = saveInTransaction(std::move(item), database);
+    if (!id.isEmpty() && database.commit()) return id;
+    database.rollback();
+    return {};
+}
+
+QString PresentationRepository::saveInTransaction(Presentation item, const QSqlDatabase &database)
+{
     if (item.id.isEmpty()) item.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (item.title.trimmed().isEmpty()) item.title = QStringLiteral("Sem título");
     if (item.author.isNull()) item.author = QStringLiteral("");
     if (item.defaultTheme.isNull()) item.defaultTheme = QStringLiteral("");
-    auto database = QSqlDatabase::database(m_connectionName, false);
-    if (!database.transaction()) return {};
     QSqlQuery query(database);
     query.prepare(QStringLiteral("INSERT INTO presentations(id,type,title,author,default_theme) VALUES(:id,:type,:title,:author,:theme) ON CONFLICT(id) DO UPDATE SET type=excluded.type,title=excluded.title,author=excluded.author,default_theme=excluded.default_theme"));
     query.bindValue(":id",item.id); query.bindValue(":type",static_cast<int>(item.type)); query.bindValue(":title",item.title.trimmed()); query.bindValue(":author",item.author); query.bindValue(":theme",item.defaultTheme);
-    if (!query.exec()) { database.rollback(); return {}; }
+    if (!query.exec()) { return {}; }
     query.prepare(QStringLiteral("DELETE FROM slides WHERE presentation_id=:id")); query.bindValue(":id",item.id);
-    if (!query.exec()) { database.rollback(); return {}; }
+    if (!query.exec()) { return {}; }
     query.prepare(QStringLiteral("INSERT INTO slides(id,presentation_id,label,text,position,theme_override) VALUES(:id,:presentation,:label,:text,:position,:theme)"));
     for (int index=0; index<item.slides.size(); ++index) {
         auto slide=item.slides[index]; if (slide.id.isEmpty()) slide.id=QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -83,12 +91,12 @@ QString PresentationRepository::save(Presentation item)
         if (slide.text.isNull()) slide.text = QStringLiteral("");
         if (slide.themeOverride.isNull()) slide.themeOverride = QStringLiteral("");
         query.bindValue(":id",slide.id); query.bindValue(":presentation",item.id); query.bindValue(":label",slide.label); query.bindValue(":text",slide.text); query.bindValue(":position",index); query.bindValue(":theme",slide.themeOverride);
-        if (!query.exec()) { qWarning() << query.lastError(); database.rollback(); return {}; }
+        if (!query.exec()) { qWarning() << query.lastError(); return {}; }
     }
-    query.prepare("DELETE FROM presentation_sequence WHERE presentation_id=:id");query.bindValue(":id",item.id);if(!query.exec()){database.rollback();return{};}
+    query.prepare("DELETE FROM presentation_sequence WHERE presentation_id=:id");query.bindValue(":id",item.id);if(!query.exec()){return{};}
     query.prepare("INSERT INTO presentation_sequence(presentation_id,slide_id,position) VALUES(:presentation,:slide,:position)");
-    for(int index=0;index<item.sequence.size();++index){query.bindValue(":presentation",item.id);query.bindValue(":slide",item.sequence[index]);query.bindValue(":position",index);if(!query.exec()){database.rollback();return{};}}
-    return database.commit() ? item.id : QString{};
+    for(int index=0;index<item.sequence.size();++index){query.bindValue(":presentation",item.id);query.bindValue(":slide",item.sequence[index]);query.bindValue(":position",index);if(!query.exec()){return{};}}
+    return item.id;
 }
 
 bool PresentationRepository::remove(const QString &id)

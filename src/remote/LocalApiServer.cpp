@@ -12,6 +12,7 @@
 #include <QNetworkInterface>
 #include <QStringList>
 #include <QTimer>
+#include <QUrlQuery>
 #include <QUuid>
 #include <QWebSocket>
 
@@ -134,6 +135,42 @@ void LocalApiServer::configureRoutes()
             : result.errorCode == QStringLiteral("unknown_command") ? Status::Forbidden
             : Status::BadRequest;
         return QHttpServerResponse(commandResultJson(result), status);
+    });
+    m_http.route(QStringLiteral("/api/v1/sync/events"), QHttpServerRequest::Method::Get,
+                 [this](const QHttpServerRequest &request) {
+        if (!sameOrigin(request)) return jsonError(Status::Forbidden, QStringLiteral("invalid_origin"), QStringLiteral("Origem não permitida."));
+        if (!m_auth.validateToken(bearerToken(request))) return jsonError(Status::Unauthorized, QStringLiteral("invalid_session"), QStringLiteral("Sessão inválida ou expirada."));
+        const QUrlQuery query(request.url());
+        const auto eventId = query.queryItemValue(QStringLiteral("id"));
+        if (eventId.isEmpty() || !m_eventSyncExporter)
+            return jsonError(Status::BadRequest, QStringLiteral("event_required"), QStringLiteral("Informe um culto para sincronizar."));
+        const auto bundle = m_eventSyncExporter(eventId);
+        if (bundle.isEmpty()) return jsonError(Status::NotFound, QStringLiteral("event_not_found"), QStringLiteral("Culto não encontrado."));
+        if (QJsonDocument(bundle).toJson(QJsonDocument::Compact).size() > MaximumSyncPayloadBytes)
+            return jsonError(Status::PayloadTooLarge, QStringLiteral("payload_too_large"), QStringLiteral("O pacote excede 8 MiB."));
+        return QHttpServerResponse(bundle);
+    });
+    m_http.route(QStringLiteral("/api/v1/sync/events"), QHttpServerRequest::Method::Post,
+                 [this](const QHttpServerRequest &request) {
+        if (!sameOrigin(request)) return jsonError(Status::Forbidden, QStringLiteral("invalid_origin"), QStringLiteral("Origem não permitida."));
+        if (request.body().size() > MaximumSyncPayloadBytes)
+            return jsonError(Status::PayloadTooLarge, QStringLiteral("payload_too_large"), QStringLiteral("O pacote excede 8 MiB."));
+        const auto token = bearerToken(request);
+        if (!m_auth.validateToken(token)) return jsonError(Status::Unauthorized, QStringLiteral("invalid_session"), QStringLiteral("Sessão inválida ou expirada."));
+        if (!m_auth.authorizeCommand(token)) return jsonError(Status::TooManyRequests, QStringLiteral("rate_limited"), QStringLiteral("Limite de sincronizações excedido."));
+        bool parsed = false;
+        const auto bundle = parseObject(request.body(), &parsed);
+        if (!parsed) return jsonError(Status::BadRequest, QStringLiteral("invalid_json"), QStringLiteral("Pacote JSON inválido."));
+        if (!m_eventSyncImporter) return jsonError(Status::ServiceUnavailable, QStringLiteral("sync_unavailable"), QStringLiteral("A sincronização não está disponível."));
+        const auto result = m_eventSyncImporter(bundle);
+        const bool accepted = result.value(QStringLiteral("accepted")).toBool();
+        if (accepted) {
+            broadcastState();
+            emit statusChanged();
+        }
+        const auto status = accepted
+            ? Status::Ok : Status::BadRequest;
+        return QHttpServerResponse(result, status);
     });
 
     m_http.addWebSocketUpgradeVerifier(this, [this](const QHttpServerRequest &request) {
@@ -271,6 +308,13 @@ int LocalApiServer::sessionCount() const { return m_auth.sessionCount(); }
 QString LocalApiServer::lastError() const { return m_lastError; }
 void LocalApiServer::setStateProvider(std::function<QJsonObject()> provider) { m_stateProvider = std::move(provider); }
 void LocalApiServer::setCommandDispatcher(std::function<CommandResult(const Command &)> dispatcher) { m_commandDispatcher = std::move(dispatcher); }
+void LocalApiServer::setEventSyncHandlers(
+    std::function<QJsonObject(const QString &)> exporter,
+    std::function<QJsonObject(const QJsonObject &)> importer)
+{
+    m_eventSyncExporter = std::move(exporter);
+    m_eventSyncImporter = std::move(importer);
+}
 QVariantMap LocalApiServer::setPassword(const QString &password)
 {
     const auto result = m_auth.setPassword(password);
@@ -398,6 +442,33 @@ QJsonObject LocalApiServer::openApiDocument()
         {QStringLiteral("429"), response(QStringLiteral("Limite de comandos excedido"),
                                          QStringLiteral("Error"))},
     };
+    const QJsonObject eventSyncGet{
+        {QStringLiteral("summary"), QStringLiteral("Exporta um culto e sua playlist")},
+        {QStringLiteral("security"), bearerSecurity},
+        {QStringLiteral("parameters"), QJsonArray{QJsonObject{
+            {QStringLiteral("name"), QStringLiteral("id")},
+            {QStringLiteral("in"), QStringLiteral("query")},
+            {QStringLiteral("required"), true},
+            {QStringLiteral("schema"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("string")}}}}}},
+        {QStringLiteral("responses"), QJsonObject{
+            {QStringLiteral("200"), response(QStringLiteral("Pacote do culto"),
+                                             QStringLiteral("EventSyncBundle"))},
+            {QStringLiteral("401"), response(QStringLiteral("Sessão inválida"),
+                                             QStringLiteral("Error"))}}}};
+    const QJsonObject eventSyncPost{
+        {QStringLiteral("summary"), QStringLiteral("Importa um culto e sua playlist")},
+        {QStringLiteral("security"), bearerSecurity},
+        {QStringLiteral("requestBody"), jsonBody(QStringLiteral("EventSyncBundle"))},
+        {QStringLiteral("responses"), QJsonObject{
+            {QStringLiteral("200"), response(QStringLiteral("Culto recebido"),
+                                             QStringLiteral("EventSyncResult"))},
+            {QStringLiteral("400"), response(QStringLiteral("Pacote inválido"),
+                                             QStringLiteral("Error"))},
+            {QStringLiteral("413"), response(QStringLiteral("Pacote acima de 8 MiB"),
+                                             QStringLiteral("Error"))},
+            {QStringLiteral("401"), response(QStringLiteral("Sessão inválida"),
+                                             QStringLiteral("Error"))}}}};
 
     const QJsonObject paths{
         {QStringLiteral("/api/v1/session"), QJsonObject{
@@ -433,6 +504,9 @@ QJsonObject LocalApiServer::openApiDocument()
                 {QStringLiteral("security"), bearerSecurity},
                 {QStringLiteral("requestBody"), jsonBody(QStringLiteral("CommandRequest"))},
                 {QStringLiteral("responses"), successOrError}}}}},
+        {QStringLiteral("/api/v1/sync/events"), QJsonObject{
+            {QStringLiteral("get"), eventSyncGet},
+            {QStringLiteral("post"), eventSyncPost}}},
         {QStringLiteral("/api/v1/health"), QJsonObject{
             {QStringLiteral("get"), QJsonObject{
                 {QStringLiteral("summary"), QStringLiteral("Verifica o servidor local")},
@@ -493,6 +567,26 @@ QJsonObject LocalApiServer::openApiDocument()
             {QStringLiteral("message"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
             {QStringLiteral("stateRevision"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                                            {QStringLiteral("format"), QStringLiteral("uint64")}}}}}});
+    schemas.insert(QStringLiteral("EventSyncBundle"), QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("schemaVersion"),
+                                                QStringLiteral("event"),
+                                                QStringLiteral("presentations"),
+                                                QStringLiteral("media")}},
+        {QStringLiteral("properties"), QJsonObject{
+            {QStringLiteral("schemaVersion"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
+            {QStringLiteral("event"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}},
+            {QStringLiteral("presentations"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}}},
+            {QStringLiteral("media"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}}}}}});
+    schemas.insert(QStringLiteral("EventSyncResult"), QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("accepted"),
+                                                QStringLiteral("message")}},
+        {QStringLiteral("properties"), QJsonObject{
+            {QStringLiteral("accepted"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+            {QStringLiteral("message"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+            {QStringLiteral("unresolvedMedia"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
+            {QStringLiteral("unresolvedPresentations"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}}}}});
     schemas.insert(QStringLiteral("StateSnapshot"), QJsonObject{
         {QStringLiteral("type"), QStringLiteral("object")},
         {QStringLiteral("required"), QJsonArray{QStringLiteral("stateRevision")}},

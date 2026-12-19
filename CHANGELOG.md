@@ -5,6 +5,10 @@ Versioning.
 
 ## [Unreleased]
 
+- Added authenticated local-network transfer of a selected service playlist
+  and its song/text presentations between HolyScreen computers. Media files
+  stay local; imported Bible references do not include translation text.
+
 ## [1.4.0] - 2026-09-01
 
 - Improved large media-library responsiveness with a persistent catalog cache,

@@ -116,6 +116,27 @@ Eventos organizam a ordem do culto. Selecionar um evento não apresenta um
 item; executar o item é que o apresenta. O histórico registra ações operacionais
 aceitas para recuperação e conferência.
 
+Para enviar um culto a outro computador, habilite **Configurações → Remoto** no
+destino, conecte ambos à mesma rede local e use **Sincronizar** no evento.
+Informe o endereço e a senha remota do destino. O culto com o mesmo
+identificador será substituído. Letras e textos são enviados; mídia precisa
+estar previamente disponível na biblioteca do destino e é vinculada por nome e
+tamanho. Referências bíblicas são mantidas sem copiar o texto da tradução. A
+sincronização precisa da rede local, mas a operação de cada computador continua
+offline.
+
+Para usar vários computadores como saídas sincronizadas, habilite **Remoto** no
+computador coordenador e defina uma senha. Em cada computador de saída, abra
+**Configurações → Remoto → Saída em outro computador**, informe a URL e a mesma
+senha, guarde a senha e habilite **Usar este computador como nó de saída**.
+Configure as telas e a saída de áudio localmente em cada computador. Cada tela
+configurada acompanha a apresentação; o áudio pode ser ligado ou desligado por
+nó e usa o dispositivo de áudio escolhido naquele computador. Um computador sem
+tela também pode atuar como nó somente de áudio. Para reproduzir mídia, importe
+o mesmo arquivo na biblioteca local de cada nó; o HolyScreen associa arquivos
+com o mesmo nome e tamanho. O sincronismo ao vivo funciona na rede local e
+reconecta quando a conexão cai.
+
 O painel Comunicação ao vivo controla mensagem ao público, alerta central,
 lower third, contagem regressiva e cronômetro. A comunicação com o palco
 aparece somente nas saídas Palco. Limpe overlays temporários depois do uso.

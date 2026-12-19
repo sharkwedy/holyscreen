@@ -24,7 +24,8 @@ usar **Revogar todas as sessões** invalida os tokens e desconecta clientes.
 - expiração de sessão em oito horas;
 - cinco senhas incorretas em cinco minutos bloqueiam o cliente por 15 minutos;
 - janela móvel de no máximo 30 comandos por segundo por sessão;
-- payload HTTP e mensagem WebSocket limitados a 64 KiB;
+- comandos HTTP e mensagens WebSocket limitados a 64 KiB; pacotes de culto
+  sincronizados limitados a 8 MiB;
 - `Origin`, quando enviado pelo navegador, deve corresponder ao host HTTP;
 - WebSocket exige autenticação na primeira mensagem em até cinco segundos;
 - token nunca deve ser colocado na URL;
@@ -38,6 +39,8 @@ usar **Revogar todas as sessões** invalida os tokens e desconecta clientes.
 | `DELETE` | `/api/v1/session` | Bearer | revoga a sessão atual |
 | `GET` | `/api/v1/state` | Bearer | retorna o snapshot operacional |
 | `POST` | `/api/v1/commands` | Bearer | envia um comando permitido |
+| `GET` | `/api/v1/sync/events?id={id}` | Bearer | exporta um culto e seus conteúdos locais |
+| `POST` | `/api/v1/sync/events` | Bearer | importa/substitui um culto sincronizado (limite de 8 MiB) |
 | `GET` | `/api/v1/openapi.json` | não | contrato OpenAPI 3.1 |
 | `GET` | `/api/v1/health` | não | diagnóstico básico do servidor |
 | WebSocket | `/api/v1/ws` | primeira mensagem | snapshot, eventos e comandos em tempo real |
@@ -143,3 +146,28 @@ Para comandar pelo socket:
 
 O servidor publica `commandResult`, eventos de domínio e novos snapshots. Após
 reconectar, o snapshot inicial deve ser tratado como a fonte atual de verdade.
+
+## Sincronização de cultos
+
+O endpoint de sincronização transfere um culto selecionado, sua ordem de itens e
+as letras/textos vinculados. Exige sessão autenticada e aceita pacotes de até
+8 MiB. Quando o destino já contém o mesmo identificador de culto, o culto e
+sua playlist são substituídos. O recebimento valida o pacote antes de persistir
+os itens e salva a playlist em transação.
+
+```http
+POST /api/v1/sync/events
+Authorization: Bearer token-opaco
+Content-Type: application/json
+```
+
+O pacote usa `schemaVersion: 1` e contém um culto, apresentações de música/texto
+e descritores de mídia. Arquivos de áudio, vídeo e imagem não são enviados; o
+destino tenta vinculá-los por nome e tamanho ao conteúdo já indexado na
+biblioteca. O app informa os arquivos que precisam de vínculo manual. Bíblia é
+transportada apenas como referência, sem o texto da tradução.
+
+O cliente desktop autentica em `POST /api/v1/session` e envia o pacote para esse
+endpoint. A senha não é persistida pelo cliente, e a sessão é revogada ao final
+da transferência. Use somente uma rede local confiável; o servidor remoto não
+deve ser exposto diretamente à internet.

@@ -22,6 +22,7 @@ class LocalApiServer final : public QObject {
     Q_OBJECT
 public:
     static constexpr qsizetype MaximumPayloadBytes = 64 * 1024;
+    static constexpr qsizetype MaximumSyncPayloadBytes = 8 * 1024 * 1024;
 
     explicit LocalApiServer(QObject *parent = nullptr);
     ~LocalApiServer() override;
@@ -39,6 +40,8 @@ public:
 
     void setStateProvider(std::function<QJsonObject()> provider);
     void setCommandDispatcher(std::function<CommandResult(const Command &)> dispatcher);
+    void setEventSyncHandlers(std::function<QJsonObject(const QString &)> exporter,
+                              std::function<QJsonObject(const QJsonObject &)> importer);
     [[nodiscard]] QVariantMap setPassword(const QString &password);
     bool loadCredentials(const QVariantMap &credentials);
     [[nodiscard]] bool hasPassword() const;
@@ -71,6 +74,8 @@ private:
     QHash<QWebSocket *, QByteArray> m_clients;
     std::function<QJsonObject()> m_stateProvider;
     std::function<CommandResult(const Command &)> m_commandDispatcher;
+    std::function<QJsonObject(const QString &)> m_eventSyncExporter;
+    std::function<QJsonObject(const QJsonObject &)> m_eventSyncImporter;
     RemoteAuthManager m_auth;
     QString m_lastError;
     quint64 m_lastStateRevision = 0;

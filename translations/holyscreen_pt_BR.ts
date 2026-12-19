@@ -18,6 +18,24 @@
         <source>IMAGEM</source>
         <translation>IMAGEM</translation>
     </message>
+    <message><source>Pacote de sincronização inválido ou incompatível.</source><translation>Pacote de sincronização inválido ou incompatível.</translation></message>
+    <message><source>O culto ou a playlist excede os limites permitidos.</source><translation>O culto ou a playlist excede os limites permitidos.</translation></message>
+    <message><source>O pacote contém uma apresentação inválida.</source><translation>O pacote contém uma apresentação inválida.</translation></message>
+    <message><source>O pacote contém um tipo de apresentação desconhecido.</source><translation>O pacote contém um tipo de apresentação desconhecido.</translation></message>
+    <message><source>O pacote contém metadados de apresentação inválidos.</source><translation>O pacote contém metadados de apresentação inválidos.</translation></message>
+    <message><source>O pacote contém slides demais.</source><translation>O pacote contém slides demais.</translation></message>
+    <message><source>O pacote contém um slide inválido.</source><translation>O pacote contém um slide inválido.</translation></message>
+    <message><source>O pacote contém um slide acima do limite permitido.</source><translation>O pacote contém um slide acima do limite permitido.</translation></message>
+    <message><source>A sequência de slides é inválida.</source><translation>A sequência de slides é inválida.</translation></message>
+    <message><source>O pacote contém uma referência de mídia inválida.</source><translation>O pacote contém uma referência de mídia inválida.</translation></message>
+    <message><source>O pacote contém um item de playlist inválido.</source><translation>O pacote contém um item de playlist inválido.</translation></message>
+    <message><source>O pacote contém um tipo de item desconhecido.</source><translation>O pacote contém um tipo de item desconhecido.</translation></message>
+    <message><source>Não foi possível salvar uma apresentação recebida.</source><translation>Não foi possível salvar uma apresentação recebida.</translation></message>
+    <message><source>Não foi possível salvar o culto recebido.</source><translation>Não foi possível salvar o culto recebido.</translation></message>
+    <message><source>%1 e sua playlist foram recebidos.</source><translation>%1 e sua playlist foram recebidos.</translation></message>
+    <message><source>%1 foi recebido. Itens pendentes: %2</source><translation>%1 foi recebido. Itens pendentes: %2</translation></message>
+    <message><source>%1 mídias precisam ser vinculadas na biblioteca de destino.</source><translation>%1 mídias precisam ser vinculadas na biblioteca de destino.</translation></message>
+    <message><source>%1 letras ou textos precisam ser sincronizados novamente.</source><translation>%1 letras ou textos precisam ser sincronizados novamente.</translation></message>
 </context>
 <context>
     <name>AutomationsArea</name>
@@ -925,6 +943,15 @@
         <source>Execuções: %1  •  Mais executado: %2</source>
         <translation>Execuções: %1  •  Mais executado: %2</translation>
     </message>
+    <message><source>ENVIANDO…</source><translation>ENVIANDO…</translation></message>
+    <message><source>SINCRONIZAR</source><translation>SINCRONIZAR</translation></message>
+    <message><source>Enviar culto para outro computador</source><translation>Enviar culto para outro computador</translation></message>
+    <message><source>No computador de destino, habilite o servidor em Configurações → Remoto. Os dois computadores precisam estar na mesma rede local.</source><translation>No computador de destino, habilite o servidor em Configurações → Remoto. Os dois computadores precisam estar na mesma rede local.</translation></message>
+    <message><source>Endereço do destino, por exemplo http://192.168.1.20:43120</source><translation>Endereço do destino, por exemplo http://192.168.1.20:43120</translation></message>
+    <message><source>Endereço do computador de destino</source><translation>Endereço do computador de destino</translation></message>
+    <message><source>Senha do controle remoto no destino</source><translation>Senha do controle remoto no destino</translation></message>
+    <message><source>O culto e as letras/textos da playlist serão substituídos no destino quando tiverem o mesmo identificador. Arquivos de mídia não são copiados; eles precisam existir na biblioteca do destino. Referências bíblicas não incluem o texto da tradução.</source><translation>O culto e as letras/textos da playlist serão substituídos no destino quando tiverem o mesmo identificador. Arquivos de mídia não são copiados; eles precisam existir na biblioteca do destino. Referências bíblicas não incluem o texto da tradução.</translation></message>
+    <message><source>ENVIAR CULTO</source><translation>ENVIAR CULTO</translation></message>
 </context>
 <context>
     <name>EventsDialog</name>
@@ -4143,5 +4170,21 @@ na tela de apresentação</translation>
         <source>O Windows não permitiu iniciar o instalador.</source>
         <translation>O Windows não permitiu iniciar o instalador.</translation>
     </message>
+</context>
+<context>
+    <name>EventContext</name>
+    <message><source>Sincronização concluída: %1</source><translation>Sincronização concluída: %1</translation></message>
+    <message><source>Selecione um culto antes de sincronizar.</source><translation>Selecione um culto antes de sincronizar.</translation></message>
+</context>
+<context>
+    <name>EventSyncClient</name>
+    <message><source>O culto excede o limite de 8 MiB para sincronização.</source><translation>O culto excede o limite de 8 MiB para sincronização.</translation></message>
+    <message><source>A sincronização expirou. Confira o endereço e a conexão.</source><translation>A sincronização expirou. Confira o endereço e a conexão.</translation></message>
+    <message><source>Informe o endereço do HolyScreen e a senha do computador de destino.</source><translation>Informe o endereço do HolyScreen e a senha do computador de destino.</translation></message>
+    <message><source>Não foi possível conectar ao computador de destino. Confira o servidor remoto e a rede local.</source><translation>Não foi possível conectar ao computador de destino. Confira o servidor remoto e a rede local.</translation></message>
+    <message><source>O computador de destino retornou uma resposta inválida.</source><translation>O computador de destino retornou uma resposta inválida.</translation></message>
+    <message><source>Senha incorreta ou servidor remoto indisponível.</source><translation>Senha incorreta ou servidor remoto indisponível.</translation></message>
+    <message><source>A transferência falhou. Confira se o destino aceita sincronização de cultos.</source><translation>A transferência falhou. Confira se o destino aceita sincronização de cultos.</translation></message>
+    <message><source>O computador de destino não importou o culto.</source><translation>O computador de destino não importou o culto.</translation></message>
 </context>
 </TS>

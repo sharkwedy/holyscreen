@@ -642,6 +642,58 @@ Dialog {
                         color: "#ff8f8f"
                         wrapMode: Text.WordWrap
                     }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: settings.line }
+                    Label { text: qsTr("Saída em outro computador"); color: settings.textMain; font.bold: true; font.pixelSize: UiScale.px(16) }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Conecte este computador ao coordenador do culto. As telas configuradas neste computador acompanham a apresentação e a biblioteca de mídia deve estar acessível localmente ou por uma pasta compartilhada.")
+                        color: settings.textMuted
+                        wrapMode: Text.WordWrap
+                    }
+                    TextField {
+                        Layout.fillWidth: true
+                        text: settings.controller.liveOutputNodeServer
+                        placeholderText: qsTr("Endereço do coordenador, por exemplo http://192.168.1.20:43120")
+                        onEditingFinished: settings.controller.liveOutputNodeServer = text
+                    }
+                    TextField {
+                        id: outputNodePassword
+                        Layout.fillWidth: true
+                        echoMode: TextInput.Password
+                        placeholderText: qsTr("Senha do servidor remoto")
+                        onAccepted: saveOutputNodePassword.clicked()
+                    }
+                    Button {
+                        id: saveOutputNodePassword
+                        text: qsTr("Guardar senha do coordenador")
+                        enabled: outputNodePassword.text.length >= 8
+                        onClicked: {
+                            if (settings.controller.setLiveOutputNodePassword(outputNodePassword.text))
+                                outputNodePassword.clear()
+                        }
+                    }
+                    CheckBox {
+                        text: qsTr("Usar este computador como nó de saída")
+                        checked: settings.controller.liveOutputNodeEnabled
+                        palette.windowText: settings.textMain
+                        onClicked: settings.controller.liveOutputNodeEnabled = checked
+                    }
+                    CheckBox {
+                        text: qsTr("Reproduzir áudio neste computador")
+                        checked: settings.controller.liveOutputNodeAudio
+                        enabled: settings.controller.liveOutputNodeEnabled
+                        palette.windowText: settings.textMain
+                        onClicked: settings.controller.liveOutputNodeAudio = checked
+                    }
+                    Label {
+                        text: settings.controller.liveOutputNodeConnected
+                              ? qsTr("Conectado ao coordenador")
+                              : settings.controller.liveOutputNodeEnabled
+                                ? qsTr("Aguardando conexão com o coordenador")
+                                : qsTr("Modo de nó de saída desabilitado")
+                        color: settings.controller.liveOutputNodeConnected ? "#70e1a7" : settings.textMuted
+                        wrapMode: Text.WordWrap
+                    }
                 }
             }
 
