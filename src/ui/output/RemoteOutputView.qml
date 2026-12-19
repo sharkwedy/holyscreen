@@ -6,6 +6,7 @@ Item {
     required property var snapshot
     property bool playAudio: false
     property bool audioOnly: false
+    property bool mediaEnabled: true
     property string audioOutputId: ""
     property var audioOutputChoices: []
 
@@ -15,6 +16,11 @@ Item {
     readonly property var theme: presentationState.theme || ({})
     readonly property string mediaSource: mediaState.source || ""
     readonly property string mediaType: mediaState.type || ""
+    // One hidden player owns audio, independent of configured screen IDs.
+    // Visible players decode video only, not redundant audio-only streams.
+    readonly property bool playbackEnabled: mediaSource.length > 0
+        && (audioOnly ? playAudio && (mediaType === "video" || mediaType === "audio")
+                      : mediaEnabled && mediaType === "video")
 
     function selectedAudioDevice() {
         let desiredName = ""
@@ -36,7 +42,7 @@ Item {
     MediaDevices { id: devices }
 
     function syncPlayback() {
-        if (mediaSource.length === 0 || (mediaType !== "video" && mediaType !== "audio")) {
+        if (!playbackEnabled) {
             player.stop()
             return
         }
@@ -48,6 +54,9 @@ Item {
                 player.position = targetPosition
         } else if (mediaState.state === "paused") {
             player.pause()
+            const targetPosition = Number(mediaState.positionMs || 0)
+            if (Math.abs(player.position - targetPosition) > 1200)
+                player.position = targetPosition
         } else {
             player.stop()
         }
@@ -55,6 +64,7 @@ Item {
 
     onMediaStateChanged: Qt.callLater(root.syncPlayback)
     onMediaSourceChanged: Qt.callLater(root.syncPlayback)
+    onPlaybackEnabledChanged: Qt.callLater(root.syncPlayback)
 
     Rectangle { anchors.fill: parent; color: root.wallpaper.color || "#000000" }
 
@@ -83,7 +93,7 @@ Item {
 
     Image {
         anchors.fill: parent
-        visible: !root.audioOnly && root.mediaType === "image" && root.mediaSource.length > 0
+        visible: !root.audioOnly && root.mediaEnabled && root.mediaType === "image" && root.mediaSource.length > 0
         source: root.mediaSource
         fillMode: Image.PreserveAspectFit
         asynchronous: true
@@ -91,7 +101,7 @@ Item {
 
     MediaPlayer {
         id: player
-        source: root.mediaType === "video" || root.mediaType === "audio" ? root.mediaSource : ""
+        source: root.playbackEnabled ? root.mediaSource : ""
         audioOutput: AudioOutput {
             device: root.selectedAudioDevice()
             volume: root.playAudio
@@ -108,7 +118,7 @@ Item {
     VideoOutput {
         id: video
         anchors.fill: parent
-        visible: !root.audioOnly && root.mediaType === "video" && player.source.toString().length > 0
+        visible: !root.audioOnly && root.mediaEnabled && root.mediaType === "video" && player.source.toString().length > 0
         fillMode: VideoOutput.PreserveAspectFit
     }
 
@@ -138,10 +148,19 @@ Item {
 
     Text {
         anchors.centerIn: parent
-        visible: !root.audioOnly && root.mediaType !== "" && root.mediaSource === ""
+        visible: !root.audioOnly && root.mediaEnabled && root.mediaType !== "" && root.mediaSource === ""
         text: qsTr("Mídia indisponível neste computador")
         color: "white"
         font.pixelSize: 24
         wrapMode: Text.WordWrap
+    }
+
+    // Blackout covers all visual layers, but leaves audio playing as locally.
+    Rectangle {
+        objectName: "remoteBlackout"
+        anchors.fill: parent
+        z: 1000
+        color: "black"
+        visible: !root.audioOnly && root.snapshot.blackout === true
     }
 }
