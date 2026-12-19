@@ -2162,6 +2162,14 @@
         <source>Ativar todas</source>
         <translation>Enable all</translation>
     </message>
+    <message>
+        <source>Ativar transição suave entre faixas</source>
+        <translation>Enable smooth transition between tracks</translation>
+    </message>
+    <message>
+        <source>Desativar transição suave entre faixas</source>
+        <translation>Disable smooth transition between tracks</translation>
+    </message>
 </context>
 <context>
     <name>PlaylistPanel</name>
@@ -2962,6 +2970,46 @@
         <location filename="../src/ui/operator/SettingsDialog.qml" line="721"/>
         <source>Não foi possível exportar o perfil.</source>
         <translation>Could not export the profile.</translation>
+    </message>
+    <message>
+        <source>Aguardando conexão com o coordenador</source>
+        <translation>Waiting for connection to the coordinator</translation>
+    </message>
+    <message>
+        <source>Conectado ao coordenador</source>
+        <translation>Connected to the coordinator</translation>
+    </message>
+    <message>
+        <source>Conecte este computador ao coordenador do culto. As telas configuradas neste computador acompanham a apresentação e a biblioteca de mídia deve estar acessível localmente ou por uma pasta compartilhada.</source>
+        <translation>Connect this computer to the service coordinator. Displays configured on this computer follow the presentation, and the media library must be accessible locally or through a shared folder.</translation>
+    </message>
+    <message>
+        <source>Endereço do coordenador, por exemplo http://192.168.1.20:43120</source>
+        <translation>Coordinator address, for example http://192.168.1.20:43120</translation>
+    </message>
+    <message>
+        <source>Guardar senha do coordenador</source>
+        <translation>Save coordinator password</translation>
+    </message>
+    <message>
+        <source>Modo de nó de saída desabilitado</source>
+        <translation>Output node mode disabled</translation>
+    </message>
+    <message>
+        <source>Reproduzir áudio neste computador</source>
+        <translation>Play audio on this computer</translation>
+    </message>
+    <message>
+        <source>Saída em outro computador</source>
+        <translation>Output on another computer</translation>
+    </message>
+    <message>
+        <source>Senha do servidor remoto</source>
+        <translation>Remote server password</translation>
+    </message>
+    <message>
+        <source>Usar este computador como nó de saída</source>
+        <translation>Use this computer as an output node</translation>
     </message>
 </context>
 <context>
@@ -3952,6 +4000,90 @@ on the presentation screen</translation>
         <source>Padrão</source>
         <translation>Default</translation>
     </message>
+    <message>
+        <source>Informe o endereço e guarde a senha do coordenador antes de habilitar este nó.</source>
+        <translation>Enter the address and save the coordinator password before enabling this node.</translation>
+    </message>
+    <message>
+        <source>Não foi possível guardar a senha do computador coordenador no cofre do sistema.</source>
+        <translation>Could not save the coordinator password in the system credential store.</translation>
+    </message>
+    <message>
+        <source>Senha do coordenador guardada no cofre do sistema.</source>
+        <translation>Coordinator password saved in the system credential store.</translation>
+    </message>
+    <message>
+        <source>Senha guardada somente até o HolyScreen ser fechado porque este sistema não disponibiliza um cofre persistente.</source>
+        <translation>Password saved only until HolyScreen closes because this system has no persistent credential store.</translation>
+    </message>
+    <message>
+        <source>%1 e sua playlist foram recebidos.</source>
+        <translation>%1 and its playlist were received.</translation>
+    </message>
+    <message>
+        <source>%1 foi recebido. Itens pendentes: %2</source>
+        <translation>%1 was received. Pending items: %2</translation>
+    </message>
+    <message>
+        <source>%1 letras ou textos precisam ser sincronizados novamente.</source>
+        <translation>%1 songs or texts must be synced again.</translation>
+    </message>
+    <message>
+        <source>%1 mídias precisam ser vinculadas na biblioteca de destino.</source>
+        <translation>%1 media files must be matched in the destination library.</translation>
+    </message>
+    <message>
+        <source>A sequência de slides é inválida.</source>
+        <translation>The slide sequence is invalid.</translation>
+    </message>
+    <message>
+        <source>Não foi possível salvar o culto recebido.</source>
+        <translation>Could not save the received service.</translation>
+    </message>
+    <message>
+        <source>O culto ou a playlist excede os limites permitidos.</source>
+        <translation>The service or playlist exceeds the allowed limits.</translation>
+    </message>
+    <message>
+        <source>O pacote contém metadados de apresentação inválidos.</source>
+        <translation>The package contains invalid presentation metadata.</translation>
+    </message>
+    <message>
+        <source>O pacote contém slides demais.</source>
+        <translation>The package contains too many slides.</translation>
+    </message>
+    <message>
+        <source>O pacote contém um item de playlist inválido.</source>
+        <translation>The package contains an invalid playlist item.</translation>
+    </message>
+    <message>
+        <source>O pacote contém um slide acima do limite permitido.</source>
+        <translation>The package contains a slide that exceeds the allowed size.</translation>
+    </message>
+    <message>
+        <source>O pacote contém um slide inválido.</source>
+        <translation>The package contains an invalid slide.</translation>
+    </message>
+    <message>
+        <source>O pacote contém um tipo de apresentação desconhecido.</source>
+        <translation>The package contains an unknown presentation type.</translation>
+    </message>
+    <message>
+        <source>O pacote contém um tipo de item desconhecido.</source>
+        <translation>The package contains an unknown item type.</translation>
+    </message>
+    <message>
+        <source>O pacote contém uma apresentação inválida.</source>
+        <translation>The package contains an invalid presentation.</translation>
+    </message>
+    <message>
+        <source>O pacote contém uma referência de mídia inválida.</source>
+        <translation>The package contains an invalid media reference.</translation>
+    </message>
+    <message>
+        <source>Pacote de sincronização inválido ou incompatível.</source>
+        <translation>Invalid or incompatible sync package.</translation>
+    </message>
 </context>
 <context>
     <name>churchpresenter::MediaContext</name>
@@ -4186,5 +4318,47 @@ on the presentation screen</translation>
     <message><source>Senha incorreta ou servidor remoto indisponível.</source><translation>Incorrect password or remote server unavailable.</translation></message>
     <message><source>A transferência falhou. Confira se o destino aceita sincronização de cultos.</source><translation>Transfer failed. Check whether the destination accepts service sync.</translation></message>
     <message><source>O computador de destino não importou o culto.</source><translation>The destination computer did not import the service.</translation></message>
+</context>
+<context>
+    <name>RemoteOutputView</name>
+    <message>
+        <source>Mídia indisponível neste computador</source>
+        <translation>Media unavailable on this computer</translation>
+    </message>
+</context>
+<context>
+    <name>churchpresenter::EventSyncClient</name>
+    <message>
+        <source>A sincronização expirou. Confira o endereço e a conexão.</source>
+        <translation>Sync timed out. Check the address and connection.</translation>
+    </message>
+    <message>
+        <source>A transferência falhou. Confira se o destino aceita sincronização de cultos.</source>
+        <translation>Transfer failed. Check whether the destination accepts service sync.</translation>
+    </message>
+    <message>
+        <source>Informe o endereço do HolyScreen e a senha do computador de destino.</source>
+        <translation>Enter the HolyScreen address and the destination computer password.</translation>
+    </message>
+    <message>
+        <source>Não foi possível conectar ao computador de destino. Confira o servidor remoto e a rede local.</source>
+        <translation>Could not connect to the destination computer. Check the remote server and local network.</translation>
+    </message>
+    <message>
+        <source>O computador de destino não importou o culto.</source>
+        <translation>The destination computer did not import the service.</translation>
+    </message>
+    <message>
+        <source>O computador de destino retornou uma resposta inválida.</source>
+        <translation>The destination computer returned an invalid response.</translation>
+    </message>
+    <message>
+        <source>O culto excede o limite de 8 MiB para sincronização.</source>
+        <translation>The service exceeds the 8 MiB sync limit.</translation>
+    </message>
+    <message>
+        <source>Senha incorreta ou servidor remoto indisponível.</source>
+        <translation>Incorrect password or remote server unavailable.</translation>
+    </message>
 </context>
 </TS>

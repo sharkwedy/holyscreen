@@ -154,6 +154,7 @@ void TranslationCatalogTest::migratedSurfacesUseCataloguedVisibleStrings()
         QStringLiteral("src/ui/operator/BroadcastSettings.qml"),
         QStringLiteral("src/ui/output/StageView.qml"),
         QStringLiteral("src/ui/output/OutputWindow.qml"),
+        QStringLiteral("src/ui/output/RemoteOutputView.qml"),
         QStringLiteral("src/ui/operator/IntegrationsArea.qml"),
         QStringLiteral("src/ui/operator/AutomationsArea.qml"),
         QStringLiteral("src/ui/operator/Dashboard.qml"),
