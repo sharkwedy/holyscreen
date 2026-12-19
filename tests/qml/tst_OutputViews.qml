@@ -40,6 +40,51 @@ TestCase {
     }
 
     Component {
+        id: remoteComponent
+        RemoteOutputView {
+            width: 640
+            height: 360
+            snapshot: ({})
+        }
+    }
+
+    function test_remote_output_blackout_covers_all_visual_layers_and_restores() {
+        const view = createTemporaryObject(remoteComponent, testCase)
+        verify(view)
+        view.snapshot = {
+            wallpaper: {color: "#123456"},
+            presentation: {visible: true, slideText: "Synthetic test"},
+            blackout: false
+        }
+        waitForRendering(view)
+        compare(grabImage(view).pixel(10, 10), Qt.rgba(0x12 / 255, 0x34 / 255, 0x56 / 255, 1))
+        view.snapshot = {
+            wallpaper: {color: "#123456"},
+            presentation: {visible: true, slideText: "Synthetic test"},
+            blackout: true
+        }
+        wait(0)
+        compare(grabImage(view).pixel(10, 10), Qt.rgba(0, 0, 0, 1))
+        compare(grabImage(view).pixel(320, 180), Qt.rgba(0, 0, 0, 1))
+        view.snapshot = {wallpaper: {color: "#123456"}, blackout: false}
+        wait(0)
+        compare(grabImage(view).pixel(10, 10), Qt.rgba(0x12 / 255, 0x34 / 255, 0x56 / 255, 1))
+    }
+
+    function test_remote_output_does_not_decode_audio_in_visual_or_disabled_player() {
+        const view = createTemporaryObject(remoteComponent, testCase)
+        verify(view)
+        view.snapshot = {media: {type: "audio", source: "file:///synthetic-unused.wav"}}
+        compare(view.playbackEnabled, false)
+        view.audioOnly = true
+        compare(view.playbackEnabled, false)
+        view.audioOnly = false
+        view.mediaEnabled = false
+        view.snapshot = {media: {type: "video", source: "file:///synthetic-unused.mp4"}}
+        compare(view.playbackEnabled, false)
+    }
+
+    Component {
         id: windowComponent
         OutputWindow {
             targetScreenIndex: -1

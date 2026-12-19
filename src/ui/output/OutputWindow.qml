@@ -85,6 +85,7 @@ Window {
         RemoteOutputView {
             snapshot: root.liveSnapshot
             playAudio: root.liveAudio
+            mediaEnabled: root.mediaEnabled
             audioOutputId: root.audioOutputId
             audioOutputChoices: root.audioOutputChoices
         }
