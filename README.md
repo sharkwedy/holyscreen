@@ -129,3 +129,11 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 See the [Bible import guide](docs/BIBLE_IMPORT.md) for the canonical format,
 supported sources, license confirmation, updates, and safety limits.
+
+<!-- tr-forge-official-brand -->
+## Identidade visual — TR Forge
+
+<img src=".github/branding/tr-forge-logo.png" alt="Logo oficial da TR Forge" width="180">
+
+Identidade visual oficial da TR Forge: [logo original (PNG)](.github/branding/tr-forge-logo.png). Preserve o arquivo original.
+<!-- /tr-forge-official-brand -->
